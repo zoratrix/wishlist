@@ -5,7 +5,7 @@ import { LinkifiedText } from './linkified-text';
 import type { GiftViewProps } from './gift-views';
 
 /**
- * «Карточки»: сетка 1 / 2 / 3 / 4 колонки; описание до 4 строк; все ссылки кнопками.
+ * «Карточки»: сетка 1 / 2 / 3 / 4 колонки; описание в прокрутке; все ссылки кнопками.
  * Необрутализм: карточка-наклейка с чёрной рамкой 2px и жёсткой тенью.
  */
 export function GiftCardsView({ gifts, adapter }: GiftViewProps) {
@@ -42,7 +42,7 @@ export function GiftCardsView({ gifts, adapter }: GiftViewProps) {
  {gift.description ? (
  <LinkifiedText
  text={gift.description}
- className="mt-2 line-clamp-4 text-sm font-medium text-muted"
+ className="mt-2 block max-h-28 overflow-y-auto pr-1 text-sm font-medium text-muted"
  />
  ) : null}
 

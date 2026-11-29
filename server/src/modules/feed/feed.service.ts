@@ -1,14 +1,16 @@
 import { getDb } from '../../db/index.ts';
+import { toFeedUserDTO } from '../../lib/dto.ts';
 import type {
   FeedBirthdayItemDTO,
   FeedItemDTO,
-  FeedUserDTO,
+  FeedWishlistDTO,
   FeedWishlistItemDTO,
+  FeedWishlistUpdatedItemDTO,
 } from '../../lib/dto.ts';
-import { toPublicUploadUrl } from '../../lib/upload-paths.ts';
 
 const RECENT_WINDOW_MS = 60 * 24 * 60 * 60 * 1000;
 const BIRTHDAY_WINDOW_DAYS = 30;
+/** Общий лимит «вишлист-событий»: новые списки + обновления вместе. */
 const MAX_WISHLIST_ITEMS = 20;
 const MAX_BIRTHDAY_ITEMS = 10;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -18,9 +20,15 @@ interface WishlistFeedRow {
   title: string;
   share_token: string;
   created_at: string;
+  gift_count: number;
   username: string;
   display_name: string;
   avatar_path: string | null;
+}
+
+/** Строка события «вишлист обновлён»: at — последняя activity_at. */
+interface WishlistUpdatedFeedRow extends WishlistFeedRow {
+  activity_at: string;
 }
 
 interface BirthdayFeedRow {
@@ -81,24 +89,29 @@ export function nextBirthdayOccurrence(
   return null;
 }
 
-function toFeedUser(row: {
-  username: string;
-  display_name: string;
-  avatar_path: string | null;
-}): FeedUserDTO {
+function toFeedWishlist(row: WishlistFeedRow): FeedWishlistDTO {
   return {
-    username: row.username,
-    displayName: row.display_name,
-    avatarPath: toPublicUploadUrl(row.avatar_path),
+    id: row.id,
+    title: row.title,
+    shareToken: row.share_token,
+    owner: toFeedUserDTO(row),
+    giftCount: row.gift_count,
   };
 }
 
+/** Подарки в подзапросе: число видно в карточке события. */
+const WISHLIST_COLUMNS = `w.id, w.title, w.share_token, w.created_at,
+       (SELECT COUNT(*) FROM gifts g WHERE g.wishlist_id = w.id) AS gift_count,
+       u.username, u.display_name, u.avatar_path`;
+
 /**
  * Лента подписок:
- * 1) свежие вишлисты подписок (public|followers, не link) за 60 дней — до 20,
- *    сначала самые новые;
- * 2) ближайшие дни рождения подписок (в пределах 30 дней) — до 10, сначала
- *    самые близкие.
+ * 1) свежие вишлисты подписок (public|followers, не link) за 60 дней;
+ * 2) обновления вишлистов — по одному событию на список, at = последняя
+ *    activity_at. Списки из профильных подписок видны как раньше, плюс списки,
+ *    на которые подписались напрямую (wishlist_follows): link-списки — только так,
+ *    followers-списки — только профильным подписчикам.
+ * События 1–2 идут вместе по at DESC (не больше 20), затем дни рождения.
  */
 export function getFeed(viewerId: string, now: Date = new Date()): FeedItemDTO[] {
   const db = getDb();
@@ -106,8 +119,7 @@ export function getFeed(viewerId: string, now: Date = new Date()): FeedItemDTO[]
 
   const wishlistRows = db
     .prepare(
-      `SELECT w.id, w.title, w.share_token, w.created_at,
-              u.username, u.display_name, u.avatar_path
+      `SELECT ${WISHLIST_COLUMNS}
          FROM follows f
          JOIN wishlists w ON w.owner_id = f.following_id
          JOIN users u ON u.id = f.following_id
@@ -119,16 +131,54 @@ export function getFeed(viewerId: string, now: Date = new Date()): FeedItemDTO[]
     )
     .all(viewerId, since, MAX_WISHLIST_ITEMS) as WishlistFeedRow[];
 
-  const wishlistItems: FeedWishlistItemDTO[] = wishlistRows.map((row) => ({
+  const updatedRows = db
+    .prepare(
+      `SELECT ${WISHLIST_COLUMNS},
+              COALESCE(w.activity_at, w.updated_at) AS activity_at
+         FROM wishlists w
+         JOIN users u ON u.id = w.owner_id
+        WHERE COALESCE(w.activity_at, w.updated_at) >= ?
+          -- Вишлист, который только создали, уже есть событием «новый список»;
+          -- событие обновления для него не дублируем.
+          AND COALESCE(w.activity_at, w.updated_at) <> w.created_at
+          AND (
+            (w.visibility = 'public' AND (
+              EXISTS (SELECT 1 FROM follows f
+                       WHERE f.follower_id = ? AND f.following_id = w.owner_id)
+              OR EXISTS (SELECT 1 FROM wishlist_follows wf
+                          WHERE wf.follower_id = ? AND wf.wishlist_id = w.id)))
+            OR (w.visibility = 'followers' AND EXISTS (
+              SELECT 1 FROM follows f
+               WHERE f.follower_id = ? AND f.following_id = w.owner_id))
+            OR (w.visibility = 'link' AND EXISTS (
+              SELECT 1 FROM wishlist_follows wf
+               WHERE wf.follower_id = ? AND wf.wishlist_id = w.id))
+          )
+        ORDER BY COALESCE(w.activity_at, w.updated_at) DESC, w.id
+        LIMIT ?`,
+    )
+    .all(since, viewerId, viewerId, viewerId, viewerId, MAX_WISHLIST_ITEMS) as WishlistUpdatedFeedRow[];
+
+  const newListItems: FeedWishlistItemDTO[] = wishlistRows.map((row) => ({
     type: 'wishlist',
     at: row.created_at,
-    wishlist: {
-      id: row.id,
-      title: row.title,
-      shareToken: row.share_token,
-      owner: toFeedUser(row),
-    },
+    wishlist: toFeedWishlist(row),
   }));
+
+  // Один элемент на список: activity_at хранит только последнее изменение,
+  // поэтому 12 подарков за день дают одно событие «вишлист обновлён».
+  const updatedItems: FeedWishlistUpdatedItemDTO[] = updatedRows.map((row) => ({
+    type: 'wishlist_updated',
+    at: row.activity_at,
+    wishlist: toFeedWishlist(row),
+  }));
+
+  const wishlistItems = [...newListItems, ...updatedItems]
+    .sort(
+      (left, right) =>
+        right.at.localeCompare(left.at) || left.wishlist.id.localeCompare(right.wishlist.id),
+    )
+    .slice(0, MAX_WISHLIST_ITEMS);
 
   const birthdayRows = db
     .prepare(
@@ -150,7 +200,7 @@ export function getFeed(viewerId: string, now: Date = new Date()): FeedItemDTO[]
       at: occurrence.at.toISOString(),
       date: occurrence.date,
       inDays: occurrence.inDays,
-      user: toFeedUser(row),
+      user: toFeedUserDTO(row),
       sortKey: occurrence.inDays,
     });
   }

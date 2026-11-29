@@ -138,6 +138,7 @@ describe('квадратные кнопки ссылок', () => {
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist(),
  gifts: [makeGift({ id: 'g1', title: 'Наушники', links: SIX_LINKS })],
  categories: [],
@@ -164,6 +165,7 @@ describe('ссылки в описании кликабельны', () => {
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist({
  description: 'Подробности на https://ozon.ru/list.\nСпасибо!',
  }),

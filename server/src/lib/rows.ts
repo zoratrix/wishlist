@@ -78,6 +78,12 @@ export interface WishlistRow {
   theme_emoji: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * Когда в последний раз менялось содержимое списка (подарки, категории,
+   * настройки, обложка). NULL только у строк, не прошедших миграцию 011 —
+   * в коде читаем через COALESCE(activity_at, updated_at).
+   */
+  activity_at: string | null;
 }
 
 export type GiftStatus = 'available' | 'gifted';
@@ -136,4 +142,23 @@ export interface BookingRow {
 /** Вишлист вместе с числом подарков (подзапрос COUNT). */
 export interface WishlistWithCountRow extends WishlistRow {
   gift_count: number;
+}
+
+/** Подписка пользователя на вишлист (не на профиль). */
+export interface WishlistFollowRow {
+  id: string;
+  follower_id: string;
+  wishlist_id: string;
+  created_at: string;
+}
+
+/**
+ * Подписанный вишлист вместе с владельцем и датой подписки —
+ * для GET /api/me/wishlist-follows.
+ */
+export interface FollowedWishlistRow extends WishlistWithCountRow {
+  followed_at: string;
+  username: string;
+  display_name: string;
+  avatar_path: string | null;
 }

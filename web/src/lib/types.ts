@@ -44,6 +44,12 @@ export interface ProfileViewer {
   canFollow: boolean;
 }
 
+/** Отношение смотрящего к вишлисту — для кнопки «Следить за списком». */
+export interface WishlistFollowView {
+  isFollowing: boolean;
+  canFollow: boolean;
+}
+
 export interface PublicProfileResponse {
   user: UserPublicDTO;
   wishlists: WishlistSummaryDTO[];
@@ -122,16 +128,36 @@ export interface FeedUser {
   avatarPath: string | null;
 }
 
+/** Подписка на вишлист: сводка списка + владелец + когда подписались. */
+export interface FollowedWishlistDTO extends WishlistSummaryDTO {
+  owner: FeedUser;
+  followedAt: string;
+}
+
+export interface FollowedWishlistsResponse {
+  wishlists: FollowedWishlistDTO[];
+  total: number;
+}
+
+/** Вишлист в ленте: новый список или обновление содержания. */
+export interface FeedWishlist {
+  id: string;
+  title: string;
+  shareToken: string;
+  owner: FeedUser;
+  giftCount: number;
+}
+
 export type FeedItem =
   | {
       type: 'wishlist';
       at: string;
-      wishlist: {
-        id: string;
-        title: string;
-        shareToken: string;
-        owner: FeedUser;
-      };
+      wishlist: FeedWishlist;
+    }
+  | {
+      type: 'wishlist_updated';
+      at: string;
+      wishlist: FeedWishlist;
     }
   | {
       type: 'birthday';
@@ -184,6 +210,8 @@ export interface PublicWishlistResponse {
   categories: CategoryDTO[];
   /** Отношение смотрящего к владельцу списка — для кнопок «Профиль» и «Подписаться». */
   viewer: ProfileViewer;
+  /** Отношение смотрящего к самому списку — для кнопки «Следить за списком». */
+  listFollow: WishlistFollowView;
 }
 
 export interface CategoryResponse {

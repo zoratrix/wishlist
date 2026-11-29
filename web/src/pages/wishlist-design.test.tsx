@@ -94,6 +94,7 @@ describe('обложка и тема на публичной странице и
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist({
  coverPath: '/uploads/covers/c1.webp',
  themeColor: THEME,

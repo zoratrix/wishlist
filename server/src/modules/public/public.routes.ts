@@ -5,11 +5,16 @@ import { toWishlistPublicDTO } from '../../lib/dto.ts';
 import { clientIp, clientIpHash, parseBody, pathParam } from '../../lib/http.ts';
 import { enforceRateLimit } from '../../lib/rate-limit.ts';
 import type { GiftWithBookingRow, WishlistRow } from '../../lib/rows.ts';
-import { findUserById, getViewer } from '../../lib/session.ts';
+import { findUserById, getViewer, requireViewer } from '../../lib/session.ts';
 import { bookGift, unbookGift } from '../bookings/bookings.service.ts';
 import { bookSchema, unbookSchema } from '../bookings/bookings.schemas.ts';
 import { listWishlistCategories } from '../categories/categories.service.ts';
 import { getProfileViewer } from '../follows/follows.service.ts';
+import {
+  followWishlist,
+  getWishlistFollowView,
+  unfollowWishlist,
+} from '../follows/wishlist-follows.service.ts';
 import { findGiftInWishlist, listGiftRows, toGuestGiftDTOs } from '../gifts/gifts.service.ts';
 import { canViewWishlist, findWishlistByShareToken } from '../wishlists/wishlists.service.ts';
 
@@ -41,13 +46,39 @@ publicRouter.get('/w/:shareToken', (req: Request, res: Response) => {
   const wishlist = loadWishlist(req, res);
   const owner = findUserById(wishlist.owner_id);
   if (owner === null) throw new NotFoundError(NOT_FOUND_MESSAGE);
+  const viewerId = getViewer(res)?.user.id ?? null;
   res.status(200).json({
     wishlist: toWishlistPublicDTO(wishlist, owner),
     gifts: toGuestGiftDTOs(listGiftRows(wishlist.id)),
     categories: listWishlistCategories(wishlist.id),
     // Отношение смотрящего к владельцу — те же правила, что у публичного профиля.
-    viewer: getProfileViewer(owner, getViewer(res)?.user.id ?? null),
+    viewer: getProfileViewer(owner, viewerId),
+    // Подписка на сам список (не на профиль).
+    listFollow: getWishlistFollowView(wishlist, viewerId),
   });
+});
+
+/**
+ * Подписка на вишлист: только для авторизованных, идемпотентно.
+ * Недоступный/несуществующий список — 404, свой — 400.
+ */
+publicRouter.post('/w/:shareToken/follow', (req: Request, res: Response) => {
+  const viewer = requireViewer(res);
+  const wishlist = loadWishlist(req, res);
+  followWishlist(wishlist, viewer.user.id);
+  res.status(200).json({ isFollowing: true });
+});
+
+/**
+ * Отписка от вишлиста: ищем список по токену БЕЗ проверки видимости — убрать
+ * подписку можно и тогда, когда доступ к списку уже пропал.
+ */
+publicRouter.delete('/w/:shareToken/follow', (req: Request, res: Response) => {
+  const viewer = requireViewer(res);
+  const wishlist = findWishlistByShareToken(pathParam(req, 'shareToken'));
+  if (wishlist === null) throw new NotFoundError(NOT_FOUND_MESSAGE);
+  unfollowWishlist(wishlist.id, viewer.user.id);
+  res.status(200).json({ isFollowing: false });
 });
 
 publicRouter.post('/w/:shareToken/gifts/:giftId/book', (req: Request, res: Response) => {

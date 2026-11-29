@@ -103,7 +103,16 @@ backend и frontend. Дополняет `docs/API.md` (общие правила
 | DELETE | `/api/users/:username/follow` | — | `200 { isFollowing: false }` |
 | GET | `/api/me/followers` | — | `200 { users: FollowUserDTO[], total }` |
 | GET | `/api/me/following` | — | `200 { users: FollowUserDTO[], total }` |
+| GET | `/api/me/wishlist-follows` | — | `200 { wishlists: FollowedWishlistDTO[], total }` |
 | DELETE | `/api/me/followers/:userId` | — | `204` (удалить подписчика) |
+
+### FollowedWishlistDTO
+```json
+{ "id": "uuid", "title": "День рождения", "shareToken": "abc1234",
+  "visibility": "link", "giftCount": 3, "owner": { "username": "anna",
+  "displayName": "Анна", "avatarPath": null }, "followedAt": "2026-11-29T10:00:00.000Z",
+  "…": "остальные поля WishlistSummaryDTO" }
+```
 
 ### FollowUserDTO
 ```json
@@ -203,7 +212,9 @@ backend и frontend. Дополняет `docs/API.md` (общие правила
 
 | Метод | Путь | Тело | Ответ |
 |---|---|---|---|
-| GET | `/api/w/:shareToken` | — | `200 { wishlist: {id,title,description,eventDate,visibility,owner:{username,displayName,isProfilePublic}}, gifts: GiftDTO[], categories: CategoryDTO[], viewer: {isSelf,isFollowing,canFollow} }` |
+| GET | `/api/w/:shareToken` | — | `200 { wishlist: {id,title,description,eventDate,visibility,owner:{username,displayName,isProfilePublic}}, gifts: GiftDTO[], categories: CategoryDTO[], viewer: {isSelf,isFollowing,canFollow}, listFollow: {isFollowing,canFollow} }` |
+| POST | `/api/w/:shareToken/follow` | — | `200 { isFollowing: true }` (auth; свой список → `400 CANNOT_FOLLOW_OWN_LIST`) |
+| DELETE | `/api/w/:shareToken/follow` | — | `200 { isFollowing: false }` (auth; идемпотентно, работает без доступа к списку) |
 | POST | `/api/w/:shareToken/gifts/:giftId/book` | `{name, email}` | `201 { booking: { createdAt } }` |
 | POST | `/api/w/:shareToken/gifts/:giftId/unbook` | `{email}` | `200 { ok: true }` |
 
@@ -217,6 +228,21 @@ backend и frontend. Дополняет `docs/API.md` (общие правила
 что у `viewer` в `GET /api/users/:username`): `isSelf`, `isFollowing`,
 `canFollow`. Нужен клиенту для кнопок «Профиль» и «Подписаться» в шапке
 публичного вишлиста. У закрытого профиля владельца `canFollow=false`.
+
+`listFollow` — отношение смотрящего к самому списку: `{ isFollowing,
+canFollow }`. Гость/владелец → `false/false`; авторизованный не-владелец →
+`canFollow=true`. Подписка на список не меняет права доступа, но добавляет
+список в `GET /api/me/wishlist-follows` и в ленту обновлений.
+
+### Лента
+`GET /api/me/feed` → `{ items }`, элементы:
+- `wishlist` — новый `public|followers`-список профильной подписки (60 дней);
+- `wishlist_updated` — обновление содержимого списка, один элемент на список
+  (`at` = последняя `activity_at`; серия правок за день группируется); `link` —
+  только для подписчиков самого списка, `followers` — только для профильных
+  подписчиков; в день создания списка не дублируется;
+- `birthday` — дни рождения подписок (30 дней).
+`FeedWishlistDTO = { id, title, shareToken, owner, giftCount }`.
 
 ### Бронирование
 1. Проверки: вишлист доступен; подарок принадлежит ему; `status = available`;

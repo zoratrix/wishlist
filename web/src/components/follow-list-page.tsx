@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { errorMessage } from '../lib/api';
 import type { FollowUserDTO } from '../lib/types';
 import { Button } from './button';
@@ -22,6 +23,10 @@ export interface FollowListPageProps {
  onRetry: () => void;
  isActionPending: boolean;
  onAction: (user: FollowUserDTO) => Promise<void>;
+ /** Вкладки («Профили» / «Вишлисты») над списком. */
+ tabs?: ReactNode;
+ /** Если передан — вместо списка людей рендерится это содержимое. */
+ children?: ReactNode;
 }
 
 /** Общий экран списка людей (подписчики/подписки). */
@@ -40,6 +45,8 @@ export function FollowListPage({
  onRetry,
  isActionPending,
  onAction,
+ tabs,
+ children,
 }: FollowListPageProps) {
  const [confirming, setConfirming] = useState<FollowUserDTO | null>(null);
  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -73,6 +80,8 @@ export function FollowListPage({
  <p className="mt-2 text-sm font-medium text-muted">{description}</p>
  </header>
 
+ {tabs ? <div className="mt-4">{tabs}</div> : null}
+
  {notice ? (
  <div className="mt-4">
  <Notice kind={notice.kind} onClose={() => setNotice(null)}>
@@ -82,7 +91,9 @@ export function FollowListPage({
  ) : null}
 
  <div className="mt-5">
- {isLoading ? (
+ {children !== undefined ? (
+ children
+ ) : isLoading ? (
  <LoadingBlock rows={3} />
  ) : errorText !== null ? (
  <ErrorBlock message={errorText} onRetry={onRetry} />

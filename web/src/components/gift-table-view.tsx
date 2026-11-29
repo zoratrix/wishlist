@@ -31,14 +31,17 @@ function DescriptionText({ gift }: { gift: GiftDTO }) {
  return <span className="text-sm font-bold text-muted">—</span>;
  }
  return (
- <LinkifiedText text={gift.description} className="line-clamp-3 text-sm font-medium text-muted" />
+ <LinkifiedText
+ text={gift.description}
+ className="block max-h-[4.5rem] overflow-y-auto pr-1 text-sm font-medium text-muted"
+ />
  );
 }
 
 /**
  * «Таблица»: на телефоне компактные строки-наклейки, с 768px — редактируемая
  * таблица с чёрными границами, жирной шапкой и подсветкой строки при наведении.
- * Колонка «Описание» — с 1024px, растягивается и обрезается до 3 строк.
+ * Колонка «Описание» — с 1024px, растягивается и прокручивается при переполнении.
  */
 export function GiftTableView({ gifts, adapter }: GiftViewProps) {
  const isWide = useMediaQuery('(min-width: 768px)');

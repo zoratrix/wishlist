@@ -36,7 +36,7 @@ describe('публичная страница вишлиста', () => {
  ];
 
  mockApi({
- 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER } }),
+ 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER, listFollow: { isFollowing: false, canFollow: false } } }),
  });
 
  renderApp('/w/token-1');
@@ -55,7 +55,7 @@ describe('публичная страница вишлиста', () => {
  ];
 
  const { calls } = mockApi({
- 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER } }),
+ 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER, listFollow: { isFollowing: false, canFollow: false } } }),
  'POST /api/w/token-1/gifts/g1/book': () => {
  gifts = gifts.map((gift) =>
  gift.id === 'g1' ? { ...gift, booking: { status: 'booked' } } : gift,
@@ -114,7 +114,7 @@ describe('публичная страница вишлиста', () => {
  ];
 
  mockApi({
- 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER } }),
+ 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER, listFollow: { isFollowing: false, canFollow: false } } }),
  });
 
  renderApp('/w/token-1');
@@ -145,7 +145,7 @@ describe('публичная страница вишлиста', () => {
  let gifts: GiftDTO[] = [makeGift({ id: 'g1', title: 'Наушники' })];
 
  mockApi({
- 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER } }),
+ 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER, listFollow: { isFollowing: false, canFollow: false } } }),
  'POST /api/w/token-1/gifts/g1/book': () => {
  gifts = gifts.map((gift) =>
  gift.id === 'g1' ? { ...gift, booking: { status: 'booked' } } : gift,
@@ -191,7 +191,7 @@ describe('публичная страница вишлиста', () => {
  ];
 
  const { calls } = mockApi({
- 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER } }),
+ 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER, listFollow: { isFollowing: false, canFollow: false } } }),
  'POST /api/w/token-1/gifts/g1/unbook': () => {
  gifts = [makeGift({ id: 'g1', title: 'Наушники' })];
  return { body: { ok: true } };
@@ -230,6 +230,7 @@ describe('публичная страница вишлиста', () => {
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist(),
  gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
  },
@@ -259,7 +260,7 @@ describe('публичная страница вишлиста', () => {
  ];
 
  mockApi({
- 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER } }),
+ 'GET /api/w/token-1': () => ({ body: { wishlist: makePublicWishlist(), gifts, viewer: GUEST_VIEWER, listFollow: { isFollowing: false, canFollow: false } } }),
  });
 
  renderApp('/w/token-1');
@@ -279,6 +280,7 @@ describe('владелец в шапке публичного вишлиста',
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist(),
  gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
  categories: [],
@@ -312,6 +314,7 @@ describe('владелец в шапке публичного вишлиста',
  return {
  body: {
  viewer: { isSelf: false, isFollowing, canFollow: !isFollowing },
+ listFollow: { isFollowing: false, canFollow: true },
  wishlist: makePublicWishlist(),
  gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
  categories: [],
@@ -355,6 +358,7 @@ describe('владелец в шапке публичного вишлиста',
  'GET /api/w/token-1': () => ({
  body: {
  viewer: { isSelf: true, isFollowing: false, canFollow: false },
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist(),
  gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
  categories: [],
@@ -380,6 +384,7 @@ describe('владелец в шапке публичного вишлиста',
  'GET /api/w/token-1': () => ({
  body: {
  viewer: { isSelf: false, isFollowing: false, canFollow: false },
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist({
  owner: { username: 'bob', displayName: 'Борис', isProfilePublic: false },
  }),
@@ -402,5 +407,134 @@ describe('владелец в шапке публичного вишлиста',
  expect(screen.queryByRole('button', { name: 'Подписаться' })).toBeNull();
  expect(screen.queryByRole('button', { name: 'Вы подписаны' })).toBeNull();
  expect(screen.queryByRole('link', { name: 'Подписаться' })).toBeNull();
+ });
+});
+
+describe('подписка на вишлист', () => {
+ it('гостю показывает ссылку «Следить за списком» на вход с возвратом', async () => {
+ mockApi({
+ 'GET /api/auth/me': () => ({ body: { user: null } }),
+ 'GET /api/w/token-1': () => ({
+ body: {
+ viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
+ wishlist: makePublicWishlist(),
+ gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
+ categories: [],
+ },
+ }),
+ });
+
+ renderApp('/w/token-1');
+ await screen.findByText('Наушники');
+
+ const follow = screen.getByRole('link', { name: 'Следить за списком' });
+ expect(follow.getAttribute('href')).toBe('/login');
+ // Гость не отправляет мутацию — только ссылка на вход.
+ expect(screen.queryByRole('button', { name: 'Следить за списком' })).toBeNull();
+ });
+
+ it('залогиненный подписывается и отписывается, список обновляется повторным GET', async () => {
+ let isFollowing = false;
+ let listRequests = 0;
+
+ const { calls } = mockApi({
+ 'GET /api/auth/me': () => ({ body: { user: TEST_USER } }),
+ 'GET /api/w/token-1': () => {
+ listRequests += 1;
+ return {
+ body: {
+ viewer: { isSelf: false, isFollowing: false, canFollow: true },
+ listFollow: { isFollowing, canFollow: !isFollowing },
+ wishlist: makePublicWishlist(),
+ gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
+ categories: [],
+ },
+ };
+ },
+ 'POST /api/w/token-1/follow': () => {
+ isFollowing = true;
+ return { body: { isFollowing: true } };
+ },
+ 'DELETE /api/w/token-1/follow': () => {
+ isFollowing = false;
+ return { body: { isFollowing: false } };
+ },
+ });
+
+ renderApp('/w/token-1');
+ await screen.findByText('Наушники');
+
+ fireEvent.click(screen.getByRole('button', { name: 'Следить за списком' }));
+
+ const unfollowButton = await screen.findByRole('button', {
+ name: 'Отписаться от вишлиста',
+ });
+ expect(unfollowButton.textContent).toBe('Вы следите');
+ expect(
+ calls.some((call) => call.method === 'POST' && call.path === '/api/w/token-1/follow'),
+ ).toBe(true);
+
+ // После инвалидации кэша страница перезапрашивает список.
+ const afterFollow = listRequests;
+ expect(afterFollow).toBeGreaterThan(1);
+
+ fireEvent.click(unfollowButton);
+ expect(await screen.findByRole('button', { name: 'Следить за списком' })).toBeTruthy();
+ expect(
+ calls.some((call) => call.method === 'DELETE' && call.path === '/api/w/token-1/follow'),
+ ).toBe(true);
+ expect(listRequests).toBeGreaterThan(afterFollow);
+ });
+
+ it('владелец не видит кнопку подписки на свой список', async () => {
+ const { calls } = mockApi({
+ 'GET /api/auth/me': () => ({ body: { user: TEST_USER } }),
+ 'GET /api/w/token-1': () => ({
+ body: {
+ viewer: { isSelf: true, isFollowing: false, canFollow: false },
+ listFollow: { isFollowing: false, canFollow: false },
+ wishlist: makePublicWishlist(),
+ gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
+ categories: [],
+ },
+ }),
+ });
+
+ renderApp('/w/token-1');
+ await screen.findByText('Наушники');
+
+ expect(screen.queryByRole('button', { name: 'Следить за списком' })).toBeNull();
+ expect(screen.queryByRole('button', { name: 'Отписаться от вишлиста' })).toBeNull();
+ expect(screen.queryByRole('link', { name: 'Следить за списком' })).toBeNull();
+ expect(calls.every((call) => !call.path.includes('/follow'))).toBe(true);
+ });
+
+ it('ошибку подписки показывает Notice, кнопка остаётся доступной', async () => {
+ mockApi({
+ 'GET /api/auth/me': () => ({ body: { user: TEST_USER } }),
+ 'GET /api/w/token-1': () => ({
+ body: {
+ viewer: { isSelf: false, isFollowing: false, canFollow: true },
+ listFollow: { isFollowing: false, canFollow: true },
+ wishlist: makePublicWishlist(),
+ gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
+ categories: [],
+ },
+ }),
+ 'POST /api/w/token-1/follow': () => ({
+ status: 500,
+ body: { error: { code: 'INTERNAL', message: 'Сервер не смог выполнить запрос.' } },
+ }),
+ });
+
+ renderApp('/w/token-1');
+ await screen.findByText('Наушники');
+
+ fireEvent.click(screen.getByRole('button', { name: 'Следить за списком' }));
+
+ expect(await screen.findByRole('alert')).toBeTruthy();
+ expect(screen.getByText('Сервер не смог выполнить запрос.')).toBeTruthy();
+ expect(screen.getByRole('button', { name: 'Следить за списком' })).toBeTruthy();
  });
 });

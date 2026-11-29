@@ -16,6 +16,7 @@ export function resetDatabase(): void {
     DELETE FROM password_resets;
     DELETE FROM booking_attempts;
     DELETE FROM bookings;
+    DELETE FROM wishlist_follows;
     DELETE FROM gifts;
     DELETE FROM wishlists;
     DELETE FROM sessions;

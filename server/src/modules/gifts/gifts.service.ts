@@ -10,6 +10,7 @@ import {
   replaceGiftCategories,
   validateCategoryIds,
 } from '../categories/categories.service.ts';
+import { touchWishlistActivity } from '../wishlists/wishlists.service.ts';
 import type { CreateGiftInput, UpdateGiftInput } from './gifts.schemas.ts';
 
 /**
@@ -147,6 +148,8 @@ export function createGift(wishlist: WishlistRow, input: CreateGiftInput): GiftW
     insertGiftLinks(id, links, now);
     replaceGiftCategories(id, categoryIds);
   })();
+  // Содержимое списка изменилось — отмечаем activity_at для ленты.
+  touchWishlistActivity(wishlist.id, new Date(now));
 
   const gift = findGiftRow(id);
   if (gift === null) throw new Error('Не удалось создать подарок');
@@ -175,6 +178,7 @@ export function updateGift(gift: GiftWithBookingRow, input: UpdateGiftInput): Gi
     if (links !== null) replaceGiftLinks(gift.id, links, now);
     if (categoryIds !== null) replaceGiftCategories(gift.id, categoryIds);
   })();
+  touchWishlistActivity(gift.wishlist_id, new Date(now));
 
   const updated = findGiftRow(gift.id);
   if (updated === null) throw new NotFoundError();
@@ -184,6 +188,7 @@ export function updateGift(gift: GiftWithBookingRow, input: UpdateGiftInput): Gi
 export function deleteGift(gift: GiftWithBookingRow): void {
   // Ссылки, теги и брони удаляются каскадно.
   getDb().prepare('DELETE FROM gifts WHERE id = ?').run(gift.id);
+  touchWishlistActivity(gift.wishlist_id);
 }
 
 export function reorderGifts(wishlist: WishlistRow, order: string[]): void {
@@ -199,6 +204,7 @@ export function reorderGifts(wishlist: WishlistRow, order: string[]): void {
   db.transaction(() => {
     order.forEach((giftId, index) => update.run(index, giftId, wishlist.id));
   })();
+  touchWishlistActivity(wishlist.id);
 }
 
 /**
@@ -217,6 +223,7 @@ export function setGiftStatus(gift: GiftWithBookingRow, status: GiftStatus): Gif
       ).run(now, gift.id);
     }
   })();
+  touchWishlistActivity(gift.wishlist_id, new Date(now));
   const updated = findGiftRow(gift.id);
   if (updated === null) throw new NotFoundError();
   return updated;
@@ -235,6 +242,9 @@ export function moveGift(gift: GiftWithBookingRow, target: WishlistRow): GiftWit
     );
     deleteGiftCategories(gift.id);
   })();
+  // Исходный и целевой списки изменились — оба попадают в ленту обновлений.
+  touchWishlistActivity(gift.wishlist_id, new Date(now));
+  touchWishlistActivity(target.id, new Date(now));
   const moved = findGiftRow(gift.id);
   if (moved === null) throw new NotFoundError();
   return moved;

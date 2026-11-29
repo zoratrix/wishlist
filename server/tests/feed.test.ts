@@ -5,6 +5,7 @@ import { getDb } from '../src/db/index.ts';
 import { nextBirthdayOccurrence } from '../src/modules/feed/feed.service.ts';
 import {
   authHeaders,
+  createGift,
   createTestApp,
   createWishlist,
   registerUser,
@@ -29,8 +30,20 @@ function isoDaysAgo(days: number): string {
   return new Date(Date.now() - days * MS_PER_DAY).toISOString();
 }
 
+function isoHoursAgo(hours: number): string {
+  return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+}
+
+/** Список «создан тогда-то»: activity_at у нетронутого списка равна created_at. */
 function setWishlistCreatedAt(wishlistId: string, createdAt: string): void {
-  getDb().prepare('UPDATE wishlists SET created_at = ? WHERE id = ?').run(createdAt, wishlistId);
+  getDb()
+    .prepare('UPDATE wishlists SET created_at = ?, activity_at = ? WHERE id = ?')
+    .run(createdAt, createdAt, wishlistId);
+}
+
+/** Разводим created_at и activity_at: список давно создан, но недавно обновлён. */
+function setWishlistActivity(wishlistId: string, activityAt: string): void {
+  getDb().prepare('UPDATE wishlists SET activity_at = ? WHERE id = ?').run(activityAt, wishlistId);
 }
 
 async function follow(appInstance: Express, follower: AuthContext, target: AuthContext): Promise<void> {
@@ -109,12 +122,14 @@ describe('GET /api/me/feed — вишлисты подписок', () => {
         id: string;
         title: string;
         shareToken: string;
+        giftCount: number;
         owner: { username: string; displayName: string; avatarPath: string | null };
       };
     };
     expect(first.type).toBe('wishlist');
     expect(first.wishlist.id).toBe(bFollowers.id);
     expect(first.wishlist.shareToken).toBe(bFollowers.shareToken);
+    expect(first.wishlist.giftCount).toBe(0);
     expect(first.wishlist.owner.username).toBe(authorB.user.username);
     expect(first.wishlist.owner).toHaveProperty('displayName');
     expect(first.wishlist.owner.avatarPath).toBeNull();
@@ -193,5 +208,160 @@ describe('GET /api/me/feed — дни рождения подписок', () => 
 
     // После 28.02.2027 ближайший ДР только в 2028 — дальше окна 30 дней.
     expect(nextBirthdayOccurrence(2, 29, new Date(2027, 2, 1))).toBeNull();
+  });
+});
+
+describe('GET /api/me/feed — обновления вишлистов', () => {
+  async function followWishlist(viewer: AuthContext, shareToken: string): Promise<void> {
+    const response = await request(app)
+      .post(`/api/w/${shareToken}/follow`)
+      .set(authHeaders(viewer, true));
+    expect(response.status).toBe(200);
+    expect(response.body.isFollowing).toBe(true);
+  }
+
+  it('после изменений подарков — одно событие wishlist_updated с giftCount', async () => {
+    const viewer = await registerUser(app);
+    const author = await registerUser(app, {}, '10.9.0.1');
+    await follow(app, viewer, author);
+
+    const wishlist = await createWishlist(app, author, {
+      title: 'Обновляемый',
+      visibility: 'public',
+    });
+    const createdAt = isoDaysAgo(2);
+    setWishlistCreatedAt(wishlist.id, createdAt);
+
+    const firstGift = await createGift(app, author, wishlist.id, { title: 'Подарок 1' });
+    await createGift(app, author, wishlist.id, { title: 'Подарок 2' });
+    const patched = await request(app)
+      .patch(`/api/me/gifts/${firstGift.id}`)
+      .set(authHeaders(author, true))
+      .send({ title: 'Подарок 1 (изменён)' });
+    expect(patched.status).toBe(200);
+
+    const response = await getFeed(viewer);
+    expect(response.status).toBe(200);
+    const items = response.body.items as Array<{
+      type: string;
+      at: string;
+      wishlist: { id: string; title: string; giftCount: number; shareToken: string };
+    }>;
+
+    // Один элемент на список: три изменения подряд дают одно событие обновления.
+    expect(items.filter((item) => item.wishlist.id === wishlist.id && item.type === 'wishlist_updated')).toHaveLength(1);
+    expect(items.map((item) => item.type)).toEqual(['wishlist_updated', 'wishlist']);
+
+    const updated = items[0]!;
+    expect(updated.wishlist.id).toBe(wishlist.id);
+    expect(updated.wishlist.title).toBe('Обновляемый');
+    expect(updated.wishlist.giftCount).toBe(2);
+    expect(updated.wishlist.shareToken).toBe(wishlist.shareToken);
+    expect(typeof updated.at).toBe('string');
+    // Новый список идёт отдельным событием на свою дату создания.
+    expect(items[1]!.at).toBe(createdAt);
+  });
+
+  it('создание списка без изменений не даёт события обновления', async () => {
+    const viewer = await registerUser(app);
+    const author = await registerUser(app, {}, '10.9.0.1');
+    await follow(app, viewer, author);
+    const wishlist = await createWishlist(app, author, { title: 'Свежий', visibility: 'public' });
+
+    const response = await getFeed(viewer);
+    const items = response.body.items as Array<{ type: string; wishlist: { id: string } }>;
+    expect(items.filter((item) => item.wishlist.id === wishlist.id)).toHaveLength(1);
+    expect(items[0]!.type).toBe('wishlist');
+  });
+
+  it('link-список появляется в ленте только после подписки на сам список', async () => {
+    const viewer = await registerUser(app);
+    const author = await registerUser(app, {}, '10.9.0.1');
+    await follow(app, viewer, author);
+    const linkList = await createWishlist(app, author, { title: 'По ссылке', visibility: 'link' });
+    setWishlistCreatedAt(linkList.id, isoDaysAgo(2));
+    await createGift(app, author, linkList.id, { title: 'Подарок' });
+
+    const before = await getFeed(viewer);
+    expect(before.body.items.map((item: { wishlist: { id: string } }) => item.wishlist.id)).not.toContain(
+      linkList.id,
+    );
+
+    await followWishlist(viewer, linkList.shareToken);
+    const after = await getFeed(viewer);
+    const items = after.body.items as Array<{
+      type: string;
+      wishlist: { id: string; giftCount: number };
+    }>;
+    const updateItem = items.find((item) => item.wishlist.id === linkList.id);
+    expect(updateItem?.type).toBe('wishlist_updated');
+    expect(updateItem?.wishlist.giftCount).toBe(1);
+  });
+
+  it('followers-список виден профильному подписчику и скрыт после отписки', async () => {
+    const viewer = await registerUser(app);
+    const author = await registerUser(app, {}, '10.9.0.1');
+    await follow(app, viewer, author);
+    const followersList = await createWishlist(app, author, {
+      title: 'Для своих',
+      visibility: 'followers',
+    });
+    setWishlistCreatedAt(followersList.id, isoDaysAgo(2));
+    await createGift(app, author, followersList.id, { title: 'Подарок' });
+
+    const visible = await getFeed(viewer);
+    expect(
+      visible.body.items.some(
+        (item: { type: string; wishlist: { id: string } }) =>
+          item.wishlist.id === followersList.id && item.type === 'wishlist_updated',
+      ),
+    ).toBe(true);
+
+    const unfollow = await request(app)
+      .delete(`/api/users/${author.user.username}/follow`)
+      .set(authHeaders(viewer, true));
+    expect(unfollow.status).toBe(200);
+
+    const hidden = await getFeed(viewer);
+    expect(
+      hidden.body.items.some(
+        (item: { wishlist: { id: string } }) => item.wishlist.id === followersList.id,
+      ),
+    ).toBe(false);
+  });
+
+  it('сортирует вишлист-события по at DESC, затем дни рождения', async () => {
+    const viewer = await registerUser(app);
+    const authorA = await registerUser(app, {}, '10.9.0.1');
+    const authorB = await registerUser(app, {}, '10.9.0.2');
+    await follow(app, viewer, authorA);
+    await follow(app, viewer, authorB);
+    await setBirthday(authorA, new Date());
+
+    const listA = await createWishlist(app, authorA, { title: 'A', visibility: 'public' });
+    const listB = await createWishlist(app, authorB, { title: 'B', visibility: 'public' });
+    // Созданы давно, поэтому «новых списков» в ленте нет — только обновления.
+    setWishlistCreatedAt(listA.id, isoDaysAgo(61));
+    setWishlistCreatedAt(listB.id, isoDaysAgo(61));
+    const olderActivity = isoHoursAgo(2);
+    const newerActivity = isoHoursAgo(1);
+    setWishlistActivity(listA.id, olderActivity);
+    setWishlistActivity(listB.id, newerActivity);
+
+    const response = await getFeed(viewer);
+    const items = response.body.items as Array<{
+      type: string;
+      at: string;
+      wishlist?: { id: string };
+    }>;
+    expect(items.map((item) => item.type)).toEqual([
+      'wishlist_updated',
+      'wishlist_updated',
+      'birthday',
+    ]);
+    expect(items[0]!.wishlist?.id).toBe(listB.id);
+    expect(items[1]!.wishlist?.id).toBe(listA.id);
+    expect(items[0]!.at).toBe(newerActivity);
+    expect(items[1]!.at).toBe(olderActivity);
   });
 });

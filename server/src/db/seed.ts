@@ -76,26 +76,39 @@ export async function seed(): Promise<boolean> {
     const insertWishlist = db.prepare(`
       INSERT INTO wishlists (id, owner_id, title, description, event_date, visibility, share_token,
                              sort_order, show_booked, show_booker_names, theme_color, theme_emoji,
-                             created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             created_at, updated_at, activity_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    // «Книги» созданы вчера и обновлены сейчас — в ленте будет видно событие
+    // «вишлист обновлён» (подписка Веры на этот список ниже).
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     insertWishlist.run(
       wishlistBirthday, annaId, 'День рождения',
       'Буду рада любому из списка — приятно, что вы вообще зашли.',
-      '2026-12-20', 'link', 'annaBD2', 0, 0, 0, '#E0776A', '🎁', now, now,
+      '2026-12-20', 'link', 'annaBD2', 0, 0, 0, '#E0776A', '🎁', now, now, now,
     );
     insertWishlist.run(
       wishlistBooks, annaId, 'Книги',
-      'Список для пополнения библиотеки.', null, 'link', 'annaBK3', 1, 0, 0, '#7FAFE2', '📚', now, now,
+      'Список для пополнения библиотеки.', null, 'link', 'annaBK3', 1, 0, 0, '#7FAFE2', '📚',
+      dayAgo, dayAgo, now,
     );
     insertWishlist.run(
       wishlistIdeas, annaId, 'Просто мои желания',
-      'То, что пригодилось бы в быту.', null, 'followers', 'annaWS4', 2, 0, 0, '#A78FDE', null, now, now,
+      'То, что пригодилось бы в быту.', null, 'followers', 'annaWS4', 2, 0, 0, '#A78FDE', null,
+      now, now, now,
     );
     insertWishlist.run(
       wishlistNewYear, borisId, 'Новый год',
-      'Подарки к празднику.', '2027-01-01', 'link', 'borisNY', 0, 0, 0, '#7FC290', null, now, now,
+      'Подарки к празднику.', '2027-01-01', 'link', 'borisNY', 0, 0, 0, '#7FC290', null,
+      now, now, now,
     );
+
+    // Подписки на конкретные списки (этап 4): отдельно от подписки на профиль.
+    const insertWishlistFollow = db.prepare(
+      'INSERT INTO wishlist_follows (id, follower_id, wishlist_id, created_at) VALUES (?, ?, ?, ?)',
+    );
+    insertWishlistFollow.run(ID(), borisId, wishlistBirthday, now);
+    insertWishlistFollow.run(ID(), veraId, wishlistBooks, now);
 
     const insertCategory = db.prepare(
       'INSERT INTO categories (id, wishlist_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -161,6 +174,7 @@ export async function seed(): Promise<boolean> {
   );
   logger.info('Вишлисты: «День рождения», «Книги», «Просто мои желания», «Новый год».');
   logger.info('Подписки: boris и vera подписаны на anna, anna — на vera.');
+  logger.info('Подписки на списки: boris — «День рождения», vera — «Книги».');
   return true;
 }
 

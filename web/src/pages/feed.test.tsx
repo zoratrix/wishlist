@@ -15,6 +15,17 @@ const feed = {
  },
  },
  {
+ type: 'wishlist_updated',
+ at: '2026-11-12T09:00:00.000Z',
+ wishlist: {
+ id: 'w2',
+ title: 'Книги',
+ shareToken: 'upd8',
+ owner: { username: 'bob', displayName: 'Борис', avatarPath: null },
+ giftCount: 3,
+ },
+ },
+ {
  type: 'birthday',
  at: '2026-11-13T09:00:00.000Z',
  date: '04-15',
@@ -41,6 +52,19 @@ describe('лента /app/feed', () => {
  expect(wishlistItem.textContent).toContain('День рождения');
  expect(wishlistItem.textContent).toContain('Борис');
  expect(wishlistItem.getAttribute('href')).toBe('/w/f0ll0w');
+
+ // Обновлённый список: отдельная карточка со своей подписью и иконкой.
+ const updatedItem = document.querySelector(
+ '[data-feed-type="wishlist_updated"]',
+ ) as HTMLElement;
+ expect(updatedItem).toBeTruthy();
+ expect(updatedItem.textContent).toContain('Обновлён список');
+ expect(updatedItem.textContent).toContain('Книги');
+ expect(updatedItem.textContent).toContain('Борис');
+ expect(updatedItem.textContent).toContain('12 ноября 2026');
+ expect(updatedItem.textContent).toContain('✏️');
+ expect(updatedItem.getAttribute('href')).toBe('/w/upd8');
+ expect(screen.queryByText('Новый список')).toBeTruthy();
 
  const birthdayItem = document.querySelector('[data-feed-type="birthday"]') as HTMLElement;
  expect(birthdayItem).toBeTruthy();

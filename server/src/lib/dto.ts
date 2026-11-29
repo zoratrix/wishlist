@@ -1,5 +1,6 @@
 import type {
   CategoryRow,
+  FollowedWishlistRow,
   FollowUserRow,
   GiftStatus,
   GiftWithBookingRow,
@@ -56,6 +57,12 @@ export interface ProfileViewerDTO {
   canFollow: boolean;
 }
 
+/** Отношение смотрящего к конкретному вишлисту (кнопка «Подписаться на список»). */
+export interface WishlistFollowViewDTO {
+  isFollowing: boolean;
+  canFollow: boolean;
+}
+
 /** Пользователь в ленте (подписки): аватар — URL или null. */
 export interface FeedUserDTO {
   username: string;
@@ -63,15 +70,37 @@ export interface FeedUserDTO {
   avatarPath: string | null;
 }
 
+/** Единое правило: строка пользователя → компактный DTO для лент/списков. */
+export function toFeedUserDTO(row: {
+  username: string;
+  display_name: string;
+  avatar_path: string | null;
+}): FeedUserDTO {
+  return {
+    username: row.username,
+    displayName: row.display_name,
+    avatarPath: toPublicUploadUrl(row.avatar_path),
+  };
+}
+
 export interface FeedWishlistDTO {
   id: string;
   title: string;
   shareToken: string;
   owner: FeedUserDTO;
+  /** Число подарков в списке — фронт показывает его в карточке события. */
+  giftCount: number;
 }
 
 export interface FeedWishlistItemDTO {
   type: 'wishlist';
+  at: string;
+  wishlist: FeedWishlistDTO;
+}
+
+/** «Вишлист обновлён»: один элемент на список, at = последняя activity_at. */
+export interface FeedWishlistUpdatedItemDTO {
+  type: 'wishlist_updated';
   at: string;
   wishlist: FeedWishlistDTO;
 }
@@ -86,7 +115,10 @@ export interface FeedBirthdayItemDTO {
   user: FeedUserDTO;
 }
 
-export type FeedItemDTO = FeedWishlistItemDTO | FeedBirthdayItemDTO;
+export type FeedItemDTO =
+  | FeedWishlistItemDTO
+  | FeedWishlistUpdatedItemDTO
+  | FeedBirthdayItemDTO;
 
 export interface UserPublicDTO {
   id: string;
@@ -120,6 +152,15 @@ export interface WishlistSummaryDTO {
   giftCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * Подписанный вишлист: все поля карточки списка + владелец и дата подписки.
+ * Используется в GET /api/me/wishlist-follows.
+ */
+export interface FollowedWishlistDTO extends WishlistSummaryDTO {
+  owner: FeedUserDTO;
+  followedAt: string;
 }
 
 /** Вид брони для смотрящего; email/время брони сюда не попадают никогда. */
@@ -238,6 +279,15 @@ export function toWishlistSummaryDTO(wishlist: WishlistRow, giftCount: number): 
     giftCount,
     createdAt: wishlist.created_at,
     updatedAt: wishlist.updated_at,
+  };
+}
+
+/** Карточка подписанного вишлиста: сводка списка + владелец + дата подписки. */
+export function toFollowedWishlistDTO(row: FollowedWishlistRow): FollowedWishlistDTO {
+  return {
+    ...toWishlistSummaryDTO(row, row.gift_count),
+    owner: toFeedUserDTO(row),
+    followedAt: row.followed_at,
   };
 }
 

@@ -210,6 +210,7 @@ describe('категории: публичная страница', () => {
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist(),
  gifts: [
  makeGift({ id: 'g1', title: 'Наушники', categories: [electronics] }),
@@ -245,6 +246,7 @@ describe('категории: публичная страница', () => {
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist(),
  gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
  categories: [],

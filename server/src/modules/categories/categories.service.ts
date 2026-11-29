@@ -6,6 +6,7 @@ import { sortCategoryDTOs, toCategoryDTOs } from '../../lib/dto.ts';
 import type { CategoryDTO } from '../../lib/dto.ts';
 import type { CategoryRow, WishlistRow } from '../../lib/rows.ts';
 import { isCategoryColor } from '../../lib/schemas.ts';
+import { touchWishlistActivity } from '../wishlists/wishlists.service.ts';
 
 export const MAX_CATEGORIES_PER_WISHLIST = 20;
 export const MAX_CATEGORIES_PER_GIFT = 5;
@@ -84,6 +85,7 @@ export function createCategory(
     if (isUniqueConstraintError(error)) throw new ConflictError('CATEGORY_EXISTS', CATEGORY_EXISTS_MESSAGE);
     throw error;
   }
+  touchWishlistActivity(wishlist.id, new Date(now));
   const row = findCategoryRow(id);
   if (row === null) throw new Error('Не удалось создать категорию');
   return row;
@@ -120,6 +122,7 @@ export function updateCategory(category: CategoryRow, patch: CategoryUpdatePatch
     if (isUniqueConstraintError(error)) throw new ConflictError('CATEGORY_EXISTS', CATEGORY_EXISTS_MESSAGE);
     throw error;
   }
+  touchWishlistActivity(category.wishlist_id);
   const row = findCategoryRow(category.id);
   if (row === null) throw new NotFoundError();
   return row;
@@ -128,6 +131,7 @@ export function updateCategory(category: CategoryRow, patch: CategoryUpdatePatch
 /** Удаление категории снимает её с подарков (gift_categories → ON DELETE CASCADE). */
 export function deleteCategory(category: CategoryRow): void {
   getDb().prepare('DELETE FROM categories WHERE id = ?').run(category.id);
+  touchWishlistActivity(category.wishlist_id);
 }
 
 /**

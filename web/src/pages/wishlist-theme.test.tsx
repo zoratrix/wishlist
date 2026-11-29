@@ -171,6 +171,7 @@ describe('оформление страницы вишлиста: тема и э
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist({
  themeColor: THEME,
  themeEmoji: PUBLIC_EMOJI,
@@ -225,6 +226,7 @@ describe('оформление страницы вишлиста: тема и э
  'GET /api/w/token-1': () => ({
  body: {
  viewer: GUEST_VIEWER,
+ listFollow: { isFollowing: false, canFollow: false },
  wishlist: makePublicWishlist({ themeColor: THEME, themeEmoji: null }),
  gifts: [makeGift({ id: 'g1', title: 'Наушники' })],
  categories: [],

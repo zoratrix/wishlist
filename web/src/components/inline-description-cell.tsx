@@ -8,7 +8,7 @@ export interface InlineDescriptionCellProps {
 }
 
 /**
- * Колонка «Описание»: текст до 3 строк, клик → textarea.
+ * Колонка «Описание»: текст в прокрутке, клик → textarea.
  * Enter — сохранить, Shift+Enter — новая строка, Esc — отмена, blur — сохранить.
  */
 export function InlineDescriptionCell({
@@ -76,7 +76,9 @@ export function InlineDescriptionCell({
  className="-mx-1 flex min-h-9 w-full items-start rounded-lg px-1 text-left hover:bg-paper"
  >
  {description ? (
- <span className="line-clamp-3 whitespace-pre-line text-sm text-muted">{description}</span>
+ <span className="max-h-24 overflow-y-auto pr-1 whitespace-pre-line text-sm text-muted">
+ {description}
+ </span>
  ) : (
  <span className="text-sm text-muted/70">＋ описание</span>
  )}

@@ -12,6 +12,7 @@ import {
   removeFollower,
   unfollowUser,
 } from './follows.service.ts';
+import { listWishlistFollows } from './wishlist-follows.service.ts';
 
 /** Подписки: все небезопасные методы требуют авторизации и CSRF. */
 export const followsRouter = Router();
@@ -47,6 +48,13 @@ followsRouter.get('/me/following', (_req: Request, res: Response) => {
   const viewer = requireViewer(res);
   const users = listFollowing(viewer.user.id);
   res.status(200).json({ users, total: users.length });
+});
+
+/** Подписки на вишлисты (не на профили), свежие сверху. */
+followsRouter.get('/me/wishlist-follows', (_req: Request, res: Response) => {
+  const viewer = requireViewer(res);
+  const wishlists = listWishlistFollows(viewer.user.id);
+  res.status(200).json({ wishlists, total: wishlists.length });
 });
 
 followsRouter.delete('/me/followers/:userId', (req: Request, res: Response) => {

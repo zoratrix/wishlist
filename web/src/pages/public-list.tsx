@@ -11,7 +11,7 @@ import type { CategoryFilter } from '../lib/categories';
 import { sortGifts } from '../lib/sort';
 import { useAuth } from '../hooks/use-auth';
 import { useGiftSort } from '../hooks/use-gift-sort';
-import { useFollowToggle } from '../hooks/use-social';
+import { useFollowToggle, useWishlistFollowToggle } from '../hooks/use-social';
 import { useViewMode } from '../hooks/use-view-mode';
 import { BookGiftModal, UnbookGiftModal } from '../components/booking-modals';
 import { Button, buttonClasses } from '../components/button';
@@ -68,6 +68,7 @@ export default function PublicListPage() {
  const [giftToUnbook, setGiftToUnbook] = useState<GiftDTO | null>(null);
  const [notice, setNotice] = useState<PageNotice | null>(null);
  const [followError, setFollowError] = useState<string | null>(null);
+ const [listFollowError, setListFollowError] = useState<string | null>(null);
  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
 
  const query = useQuery<PublicWishlistResponse, ApiError>({
@@ -79,6 +80,10 @@ export default function PublicListPage() {
  // Подписка на владельца: кнопка появляется только когда данные уже загружены.
  const ownerUsername = query.data?.wishlist.owner.username ?? '';
  const follow = useFollowToggle(ownerUsername);
+
+ // Подписка на сам вишлист — отдельная от подписки на владельца.
+ const listFollow = query.data?.listFollow ?? { isFollowing: false, canFollow: false };
+ const wishlistFollow = useWishlistFollowToggle(token);
 
  const myBookings = getBookingsForToken(token);
 
@@ -211,6 +216,12 @@ export default function PublicListPage() {
  !viewer.isSelf &&
  wishlist.owner.isProfilePublic &&
  (viewer.canFollow || viewer.isFollowing);
+ // Подписка на сам список: гостю — ссылка на вход, владельцу — ничего.
+ const showListFollowLogin = isGuest;
+ const showListFollowButton =
+ !isGuest &&
+ !viewer.isSelf &&
+ (listFollow.canFollow || listFollow.isFollowing);
 
  async function handleFollow() {
  setFollowError(null);
@@ -218,6 +229,15 @@ export default function PublicListPage() {
  await follow.mutateAsync(viewer.isFollowing ? 'unfollow' : 'follow');
  } catch (error) {
  setFollowError(errorMessage(error));
+ }
+ }
+
+ async function handleListFollow() {
+ setListFollowError(null);
+ try {
+ await wishlistFollow.mutateAsync(listFollow.isFollowing ? 'unfollow' : 'follow');
+ } catch (error) {
+ setListFollowError(errorMessage(error));
  }
  }
 
@@ -286,6 +306,26 @@ export default function PublicListPage() {
  {viewer.isFollowing ? 'Вы подписаны' : 'Подписаться'}
  </Button>
  ) : null}
+ {showListFollowLogin ? (
+ <Link
+ to="/login"
+ state={{ from: location.pathname }}
+ className={buttonClasses('secondary', 'sm')}
+ >
+ Следить за списком
+ </Link>
+ ) : null}
+ {showListFollowButton ? (
+ <Button
+ size="sm"
+ variant="secondary"
+ loading={wishlistFollow.isPending}
+ aria-label={listFollow.isFollowing ? 'Отписаться от вишлиста' : undefined}
+ onClick={() => void handleListFollow()}
+ >
+ {listFollow.isFollowing ? 'Вы следите' : 'Следить за списком'}
+ </Button>
+ ) : null}
  </div>
  </div>
  {meta ? (
@@ -299,6 +339,14 @@ export default function PublicListPage() {
  <div className="mt-4">
  <Notice kind="error" onClose={() => setFollowError(null)}>
  {followError}
+ </Notice>
+ </div>
+ ) : null}
+
+ {listFollowError ? (
+ <div className="mt-4">
+ <Notice kind="error" onClose={() => setListFollowError(null)}>
+ {listFollowError}
  </Notice>
  </div>
  ) : null}

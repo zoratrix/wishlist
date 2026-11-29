@@ -19,7 +19,7 @@ const BRAND_ENTRIES: Array<{ domains: string[]; brand: LinkBrand }> = [
   },
   {
     domains: ['market.yandex.ru'],
-    brand: { id: 'yandex-market', label: 'Я', background: '#FC3F1D', textColor: '#FFFFFF' },
+    brand: { id: 'yandex-market', label: 'Я', background: '#FFB000', textColor: '#1F1F1F' },
   },
   {
     domains: ['avito.ru'],
@@ -28,6 +28,10 @@ const BRAND_ENTRIES: Array<{ domains: string[]; brand: LinkBrand }> = [
   {
     domains: ['aliexpress.ru'],
     brand: { id: 'aliexpress', label: 'ALI', background: '#E62E04', textColor: '#FFFFFF' },
+  },
+  {
+    domains: ['randewoo.ru'],
+    brand: { id: 'randewoo', label: 'R', background: '#B8A6E3', textColor: '#1F1F1F' },
   },
   {
     domains: ['dns-shop.ru'],

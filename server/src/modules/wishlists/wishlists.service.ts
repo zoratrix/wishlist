@@ -93,6 +93,17 @@ export function countGifts(wishlistId: string): number {
   return row.count;
 }
 
+/**
+ * Отметить изменение содержимого списка (подарки, категории, настройки, обложка).
+ * activity_at — источник события «вишлист обновлён» в ленте; API не отдаёт его
+ * напрямую. Бронирования сюда не относятся: их не считаем изменением списка.
+ */
+export function touchWishlistActivity(wishlistId: string, at: Date = new Date()): void {
+  getDb()
+    .prepare('UPDATE wishlists SET activity_at = ? WHERE id = ?')
+    .run(at.toISOString(), wishlistId);
+}
+
 function nextWishlistSortOrder(ownerId: string): number {
   const row = getDb()
     .prepare('SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM wishlists WHERE owner_id = ?')
@@ -117,8 +128,9 @@ export function createWishlist(ownerId: string, input: CreateWishlistInput): Wis
       db.prepare(
         `INSERT INTO wishlists
            (id, owner_id, title, description, event_date, visibility, share_token, sort_order,
-            show_booked, show_booker_names, theme_color, theme_emoji, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)`,
+            show_booked, show_booker_names, theme_color, theme_emoji, created_at, updated_at,
+            activity_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
       ).run(
         id,
         ownerId,
@@ -131,6 +143,9 @@ export function createWishlist(ownerId: string, input: CreateWishlistInput): Wis
         themeColor,
         themeEmoji,
         now,
+        now,
+        // Новый список: содержимое «менялось» в момент создания. Лента не
+        // дублирует это событием обновления (activity_at = created_at).
         now,
       );
       created = true;
@@ -200,12 +215,13 @@ export function updateWishlist(wishlist: WishlistRow, input: UpdateWishlistInput
     showBookerNames = showBooked && wishlist.show_booker_names === 1;
   }
 
+  const now = new Date().toISOString();
   getDb()
     .prepare(
       `UPDATE wishlists
           SET title = ?, description = ?, event_date = ?, visibility = ?,
               show_booked = ?, show_booker_names = ?, theme_color = ?, theme_emoji = ?,
-              updated_at = ?
+              updated_at = ?, activity_at = ?
         WHERE id = ?`,
     )
     .run(
@@ -217,7 +233,8 @@ export function updateWishlist(wishlist: WishlistRow, input: UpdateWishlistInput
       showBookerNames ? 1 : 0,
       themeColor,
       themeEmoji,
-      new Date().toISOString(),
+      now,
+      now,
       wishlist.id,
     );
 
@@ -233,9 +250,10 @@ export function deleteWishlist(wishlist: WishlistRow): void {
 
 /** Сохраняет путь к обложке (относительно uploads/) и обновляет updated_at. */
 export function setWishlistCover(wishlist: WishlistRow, storedPath: string): WishlistRow {
+  const now = new Date().toISOString();
   getDb()
-    .prepare('UPDATE wishlists SET cover_path = ?, updated_at = ? WHERE id = ?')
-    .run(storedPath, new Date().toISOString(), wishlist.id);
+    .prepare('UPDATE wishlists SET cover_path = ?, updated_at = ?, activity_at = ? WHERE id = ?')
+    .run(storedPath, now, now, wishlist.id);
   const row = getDb().prepare('SELECT * FROM wishlists WHERE id = ?').get(wishlist.id);
   if (!row) throw new NotFoundError();
   return row as WishlistRow;
@@ -243,9 +261,10 @@ export function setWishlistCover(wishlist: WishlistRow, storedPath: string): Wis
 
 /** Убирает обложку из БД (файл удаляет вызывающий код). */
 export function clearWishlistCover(wishlist: WishlistRow): WishlistRow {
+  const now = new Date().toISOString();
   getDb()
-    .prepare('UPDATE wishlists SET cover_path = NULL, updated_at = ? WHERE id = ?')
-    .run(new Date().toISOString(), wishlist.id);
+    .prepare('UPDATE wishlists SET cover_path = NULL, updated_at = ?, activity_at = ? WHERE id = ?')
+    .run(now, now, wishlist.id);
   const row = getDb().prepare('SELECT * FROM wishlists WHERE id = ?').get(wishlist.id);
   if (!row) throw new NotFoundError();
   return row as WishlistRow;

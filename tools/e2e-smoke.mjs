@@ -387,7 +387,126 @@ check(
   (await req(other, 'GET', `/api/w/${followersToken}`)).status === 404,
 );
 
-console.log('[11] Email бронирующего не утёк нигде');
+console.log('[11] Подписка на вишлист и событие «список обновлён» в ленте');
+const guestListFollow = await req(guest, 'POST', `/api/w/${shareToken}/follow`);
+check(
+  'гость не может подписаться на список → 401',
+  guestListFollow.status === 401,
+  `status=${guestListFollow.status}`,
+);
+const ownerListFollow = await req(owner, 'POST', `/api/w/${shareToken}/follow`);
+check(
+  'владелец не может подписаться на свой список → 400 CANNOT_FOLLOW_OWN_LIST',
+  ownerListFollow.status === 400 && ownerListFollow.json?.error?.code === 'CANNOT_FOLLOW_OWN_LIST',
+  `status=${ownerListFollow.status} ${JSON.stringify(ownerListFollow.json?.error)}`,
+);
+const listFollow = await req(other, 'POST', `/api/w/${shareToken}/follow`);
+check(
+  'подписка на список 200',
+  listFollow.status === 200 && listFollow.json?.isFollowing === true,
+  `status=${listFollow.status}`,
+);
+const listFollowAgain = await req(other, 'POST', `/api/w/${shareToken}/follow`);
+check(
+  'подписка на список идемпотентна',
+  listFollowAgain.status === 200 && listFollowAgain.json?.isFollowing === true,
+  `status=${listFollowAgain.status}`,
+);
+const listFollowView = await req(other, 'GET', `/api/w/${shareToken}`);
+check(
+  'listFollow в гостевой странице: подписан, canFollow = true',
+  listFollowView.json?.listFollow?.isFollowing === true &&
+    listFollowView.json?.listFollow?.canFollow === true,
+  JSON.stringify(listFollowView.json?.listFollow),
+);
+
+const myWishlistFollows = await req(other, 'GET', '/api/me/wishlist-follows');
+const followedEntry = myWishlistFollows.json?.wishlists?.find((item) => item.id === wishlistId);
+check(
+  '/me/wishlist-follows: статус и total',
+  myWishlistFollows.status === 200 &&
+    myWishlistFollows.json?.total === myWishlistFollows.json?.wishlists?.length,
+  `status=${myWishlistFollows.status}`,
+);
+check(
+  '/me/wishlist-follows: название, владелец, giftCount, followedAt',
+  followedEntry?.title === 'E2E список' &&
+    followedEntry?.owner?.username === ownerUsername &&
+    typeof followedEntry?.giftCount === 'number' &&
+    typeof followedEntry?.followedAt === 'string',
+  JSON.stringify(followedEntry),
+);
+
+// Изменяем содержимое списка после подписки — в ленте должно появиться событие.
+const feedGift = await req(owner, 'POST', `/api/me/wishlists/${wishlistId}/gifts`, {
+  title: 'Подарок для ленты',
+});
+check('подарок после подписки создан', feedGift.status === 201, `status=${feedGift.status}`);
+const feedAfterUpdate = await req(other, 'GET', '/api/me/feed');
+const updateItems = (feedAfterUpdate.json?.items ?? []).filter(
+  (item) => item.type === 'wishlist_updated' && item.wishlist?.id === wishlistId,
+);
+check(
+  'лента содержит wishlist_updated для подписанного списка',
+  feedAfterUpdate.status === 200 && updateItems.length === 1,
+  `status=${feedAfterUpdate.status} items=${JSON.stringify(updateItems)}`,
+);
+check(
+  'wishlist_updated: giftCount и владелец',
+  updateItems[0]?.wishlist?.giftCount >= 1 &&
+    updateItems[0]?.wishlist?.owner?.username === ownerUsername,
+  JSON.stringify(updateItems[0]?.wishlist),
+);
+const firstUpdateAt = updateItems[0]?.at;
+
+// Второе изменение за тот же день не добавляет второе событие.
+await req(owner, 'POST', `/api/me/wishlists/${wishlistId}/gifts`, { title: 'Ещё подарок' });
+const feedAfterSecondUpdate = await req(other, 'GET', '/api/me/feed');
+const secondUpdateItems = (feedAfterSecondUpdate.json?.items ?? []).filter(
+  (item) => item.type === 'wishlist_updated' && item.wishlist?.id === wishlistId,
+);
+check(
+  'обновления списка группируются: одно событие на список',
+  secondUpdateItems.length === 1,
+  `items=${secondUpdateItems.length}`,
+);
+check(
+  'at события обновился на последнюю activity_at',
+  typeof secondUpdateItems[0]?.at === 'string' && secondUpdateItems[0]?.at >= String(firstUpdateAt),
+  `${firstUpdateAt} → ${secondUpdateItems[0]?.at}`,
+);
+
+const listUnfollow = await req(other, 'DELETE', `/api/w/${shareToken}/follow`);
+check(
+  'отписка от списка 200',
+  listUnfollow.status === 200 && listUnfollow.json?.isFollowing === false,
+  `status=${listUnfollow.status}`,
+);
+const listFollowViewAfter = await req(other, 'GET', `/api/w/${shareToken}`);
+check(
+  'listFollow после отписки: isFollowing = false, canFollow = true',
+  listFollowViewAfter.json?.listFollow?.isFollowing === false &&
+    listFollowViewAfter.json?.listFollow?.canFollow === true,
+  JSON.stringify(listFollowViewAfter.json?.listFollow),
+);
+const followsAfterUnfollow = await req(other, 'GET', '/api/me/wishlist-follows');
+check(
+  '/me/wishlist-follows: отписанного списка больше нет',
+  !(followsAfterUnfollow.json?.wishlists ?? []).some((item) => item.id === wishlistId),
+);
+const feedAfterUnfollow = await req(other, 'GET', '/api/me/feed');
+check(
+  'после отписки события обновления списка в ленте нет',
+  !(feedAfterUnfollow.json?.items ?? []).some(
+    (item) => item.type === 'wishlist_updated' && item.wishlist?.id === wishlistId,
+  ),
+);
+check(
+  'отписка от несуществующего токена → 404',
+  (await req(other, 'DELETE', '/api/w/noSuchTok/follow')).status === 404,
+);
+
+console.log('[12] Email бронирующего не утёк нигде');
 const leaks = allBodies.filter((entry) => entry.body.includes(guestEmail));
 check('ни в одном ответе API нет email бронирующего', leaks.length === 0, leaks.map((l) => l.path).join(', '));
 

@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiDelete, apiGet, apiPost, ApiError } from '../lib/api';
 import type {
+  FollowedWishlistsResponse,
   FollowListResponse,
   FollowToggleResponse,
   PublicProfileResponse,
+  PublicWishlistResponse,
 } from '../lib/types';
 import { meQueryKey } from './use-auth';
 
@@ -78,6 +80,55 @@ export function useUnfollowUser() {
       void queryClient.invalidateQueries({ queryKey: ['followers'] });
       void queryClient.invalidateQueries({ queryKey: ['profile', username] });
       void queryClient.invalidateQueries({ queryKey: meQueryKey });
+    },
+  });
+}
+
+/** Подписка/отписка от вишлиста; состояние обновляется в кэше страницы списка. */
+export function useWishlistFollowToggle(shareToken: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation<FollowToggleResponse, ApiError, 'follow' | 'unfollow'>({
+    mutationFn: (action) =>
+      action === 'follow'
+        ? apiPost<FollowToggleResponse>(`/w/${encodeURIComponent(shareToken)}/follow`)
+        : apiDelete<FollowToggleResponse>(`/w/${encodeURIComponent(shareToken)}/follow`),
+    onSuccess: (data) => {
+      queryClient.setQueryData<PublicWishlistResponse>(
+        ['public-wishlist', shareToken],
+        (current) =>
+          current === undefined
+            ? current
+            : {
+                ...current,
+                listFollow: { ...current.listFollow, isFollowing: data.isFollowing },
+              },
+      );
+      void queryClient.invalidateQueries({ queryKey: ['public-wishlist'] });
+      void queryClient.invalidateQueries({ queryKey: ['wishlist-follows'] });
+      void queryClient.invalidateQueries({ queryKey: ['feed'] });
+    },
+  });
+}
+
+/** Подписки на вишлисты: GET /api/me/wishlist-follows. */
+export function useWishlistFollows() {
+  return useQuery<FollowedWishlistsResponse, ApiError>({
+    queryKey: ['wishlist-follows'],
+    queryFn: () => apiGet<FollowedWishlistsResponse>('/me/wishlist-follows'),
+  });
+}
+
+/** Отписка от вишлиста из «Моих подписок» (DELETE /w/:shareToken/follow). */
+export function useUnfollowWishlist() {
+  const queryClient = useQueryClient();
+  return useMutation<void, ApiError, string>({
+    mutationFn: (shareToken) =>
+      apiDelete(`/w/${encodeURIComponent(shareToken)}/follow`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['wishlist-follows'] });
+      void queryClient.invalidateQueries({ queryKey: ['public-wishlist'] });
+      void queryClient.invalidateQueries({ queryKey: ['feed'] });
     },
   });
 }
