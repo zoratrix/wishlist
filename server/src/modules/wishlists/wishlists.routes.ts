@@ -5,9 +5,20 @@ import { toWishlistSummaryDTO } from '../../lib/dto.ts';
 import { parseBody, pathParam } from '../../lib/http.ts';
 import type { WishlistRow } from '../../lib/rows.ts';
 import { requireViewer } from '../../lib/session.ts';
-import { removeStoredImage, saveResizedImage, uploadImage } from '../../lib/uploads.ts';
+import {
+  removeStoredImage,
+  saveResizedImage,
+  uploadImage,
+  uploadSpreadsheet,
+} from '../../lib/uploads.ts';
 import { listWishlistCategories } from '../categories/categories.service.ts';
 import { listGiftRows, toOwnerGiftDTOs } from '../gifts/gifts.service.ts';
+import {
+  buildImportTemplate,
+  importWishlistGifts,
+  TEMPLATE_CONTENT_TYPE,
+  TEMPLATE_FILENAME,
+} from './wishlist-import.service.ts';
 import {
   clearWishlistCover,
   countGifts,
@@ -77,6 +88,37 @@ wishlistsRouter.get('/me/wishlists/:id', (req: Request, res: Response) => {
     categories: listWishlistCategories(wishlist.id),
   });
 });
+
+/** Скачивание шаблона импорта: ровно та шапка, которую ждёт POST /import. */
+wishlistsRouter.get('/me/wishlists/:id/import-template', async (req: Request, res: Response) => {
+  const viewer = requireViewer(res);
+  getOwnerWishlist(pathParam(req, 'id'), viewer.user.id);
+  const template = await buildImportTemplate();
+  res.setHeader('Content-Type', TEMPLATE_CONTENT_TYPE);
+  res.setHeader('Content-Disposition', `attachment; filename="${TEMPLATE_FILENAME}"`);
+  res.status(200).send(template);
+});
+
+/** Импорт подарков из xlsx: файл проверяется целиком, затем подарки заменяются. */
+wishlistsRouter.post(
+  '/me/wishlists/:id/import',
+  loadOwnedWishlist,
+  uploadSpreadsheet,
+  async (req: Request, res: Response) => {
+    const wishlist = res.locals.wishlist as WishlistRow;
+    const file = req.file;
+    if (file === undefined) {
+      throw new AppError(400, 'IMPORT_INVALID', 'Прикрепите файл Excel (.xlsx) в поле «file».', {
+        errors: [{ message: 'Файл не приложен.' }],
+      });
+    }
+    const result = await importWishlistGifts(wishlist, {
+      buffer: file.buffer,
+      originalName: file.originalname,
+    });
+    res.status(200).json(result);
+  },
+);
 
 wishlistsRouter.patch('/me/wishlists/:id', (req: Request, res: Response) => {
   const viewer = requireViewer(res);

@@ -15,6 +15,7 @@ import { CheckboxField, TextAreaField, TextField } from '../components/field';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { Notice } from '../components/notice';
 import { WishlistDesignFields } from '../components/wishlist-design-fields';
+import { WishlistImportPanel } from '../components/wishlist-import-panel';
 import { ErrorBlock, LoadingBlock } from '../components/states';
 
 function VisibilityChoice({
@@ -261,6 +262,8 @@ function SettingsForm({ wishlist }: { wishlist: WishlistSummaryDTO }) {
  Сохранить настройки
  </Button>
  </form>
+
+ <WishlistImportPanel listId={wishlist.id} />
 
  <section className="mt-8 rounded-2xl border border-line bg-powder-soft p-4">
  <h2 className="text-base font-semibold tracking-tight text-ink">Удаление списка</h2>

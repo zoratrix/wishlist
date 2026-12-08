@@ -145,6 +145,8 @@ backend и frontend. Дополняет `docs/API.md` (общие правила
 | DELETE | `/api/me/wishlists/:id` | — | `204` |
 | POST | `/api/me/wishlists/reorder` | `{ order: [wishlistId, …] }` | `204` |
 | POST | `/api/me/wishlists/:id/share-token` | — | `200 { wishlist }` — новый короткий `shareToken`, **старая ссылка перестаёт работать** |
+| GET | `/api/me/wishlists/:id/import-template` | — | `200` xlsx-вложение `wishlist-import-template.xlsx` (только владелец) |
+| POST | `/api/me/wishlists/:id/import` | multipart `file` (.xlsx) | `200 { imported, categoriesCreated }`; заменяет все подарки списка |
 | POST | `/api/me/wishlists/:id/categories` | `{ name, color? }` | `201 { category }` |
 | PATCH | `/api/me/categories/:id` | `{ name?, color? }` | `200 { category }` |
 | DELETE | `/api/me/categories/:id` | — | `204` |
@@ -182,6 +184,19 @@ backend и frontend. Дополняет `docs/API.md` (общие правила
   (иначе `400 VALIDATION_ERROR`);
 - при перемещении подарка в другой вишлист его категории сбрасываются
   (категории принадлежат списку).
+
+### Импорт из Excel
+- Шаблон (только шапка, лист «Подарки»): `#`, `Название`, `Категория`,
+  `Описание`, `Приоритет`, `Цена`, `Ссылка 1`…`Ссылка 5`.
+- Обязательны только `#` и `Название`; `#` — целое положительное и уникальное.
+  `Приоритет` — 1–5 (1 — самый неважный, 5 — самый важный), пусто = 3; внутри
+  сайта `sitePriority = 6 − excelPriority`. `Цена` — рубли, в БД копейки.
+- Сервер проверяет весь файл до изменений (лишние ячейки/листы, шапка, типы,
+  лимит 500 подарков), затем одной транзакцией заменяет подарки. Недостающие
+  категории создаются, существующие переиспользуются (лимит 20 категорий).
+- Успех `200 { imported, categoriesCreated }`. Ошибки валидации — `400
+  IMPORT_INVALID` с `details.errors: [{row?, column?, message}]`; старые подарки
+  не меняются. Файл > лимита → `413 PAYLOAD_TOO_LARGE`.
 
 ## 4. Подарки
 

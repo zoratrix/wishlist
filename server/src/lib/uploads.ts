@@ -50,6 +50,47 @@ export function uploadImage(req: Request, res: Response, next: NextFunction): vo
   });
 }
 
+const spreadsheetUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_FILE_SIZE, files: 1 },
+});
+
+/**
+ * Приём одного файла .xlsx в память (поле `file`) для импорта вишлиста.
+ * Отдельно от `uploadImage`: здесь не картинка, а таблица Excel.
+ * Превышение размера → 413 PAYLOAD_TOO_LARGE, прочие ошибки multer → 400
+ * IMPORT_INVALID (для импорта это единый код ошибки файла).
+ */
+export function uploadSpreadsheet(req: Request, res: Response, next: NextFunction): void {
+  spreadsheetUpload.single('file')(req, res, (error: unknown) => {
+    if (error === undefined || error === null) {
+      next();
+      return;
+    }
+    if (error instanceof multer.MulterError) {
+      if (error.code === 'LIMIT_FILE_SIZE') {
+        next(
+          new AppError(
+            413,
+            'PAYLOAD_TOO_LARGE',
+            `Файл слишком большой. Максимум ${config.MAX_UPLOAD_MB} МБ.`,
+          ),
+        );
+        return;
+      }
+      next(
+        new AppError(
+          400,
+          'IMPORT_INVALID',
+          'Не удалось принять файл. Прикрепите один файл Excel (.xlsx) в поле «file».',
+        ),
+      );
+      return;
+    }
+    next(error);
+  });
+}
+
 export interface ImageVariant {
   folder: 'avatars' | 'covers';
   width: number;

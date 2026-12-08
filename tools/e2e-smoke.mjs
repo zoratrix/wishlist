@@ -3,6 +3,8 @@
 // Запуск: npm run e2e:smoke
 // Другой адрес: E2E_BASE=http://127.0.0.1:3001 npm run e2e:smoke
 // ВНИМАНИЕ: создаёт тестовые записи в локальной базе.
+import ExcelJS from 'exceljs';
+
 const BASE = process.env.E2E_BASE ?? 'http://127.0.0.1:3000';
 
 let passed = 0;
@@ -51,6 +53,31 @@ async function req(jar, method, path, body) {
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  const text = await response.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  allBodies.push({ path, status: response.status, body: text });
+  if (jar) jar.store(response);
+  return { status: response.status, json, text };
+}
+
+async function reqMultipart(jar, path, filename, buffer) {
+  const headers = { Accept: 'application/json' };
+  if (jar && jar.header()) headers.Cookie = jar.header();
+  if (jar && jar.get('csrf')) headers['X-CSRF-Token'] = jar.get('csrf');
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+    filename,
+  );
+  const response = await fetch(`${BASE}${path}`, { method: 'POST', headers, body: form });
   const text = await response.text();
   let json = null;
   try {
@@ -506,7 +533,173 @@ check(
   (await req(other, 'DELETE', '/api/w/noSuchTok/follow')).status === 404,
 );
 
-console.log('[12] Email бронирующего не утёк нигде');
+console.log('[12] Импорт подарков из Excel и шаблон');
+
+const IMPORT_TEMPLATE_HEADERS = [
+  '#',
+  'Название',
+  'Категория',
+  'Описание',
+  'Приоритет',
+  'Цена',
+  'Ссылка 1',
+  'Ссылка 2',
+  'Ссылка 3',
+  'Ссылка 4',
+  'Ссылка 5',
+];
+
+async function makeImportWorkbook(rows) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Подарки');
+  sheet.addRow(IMPORT_TEMPLATE_HEADERS);
+  for (const row of rows) sheet.addRow(row);
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+const importWishlist = await req(owner, 'POST', '/api/me/wishlists', {
+  title: 'E2E импорт',
+  visibility: 'link',
+});
+const importWishlistId = importWishlist.json?.wishlist?.id;
+check(
+  'создан список для импорта',
+  importWishlist.status === 201 && Boolean(importWishlistId),
+  `status=${importWishlist.status}`,
+);
+// Старый подарок — после успешного импорта должен исчезнуть.
+await req(owner, 'POST', `/api/me/wishlists/${importWishlistId}/gifts`, { title: 'Старый подарок' });
+
+// Скачивание шаблона: заголовки и содержимое.
+const templateResponse = await fetch(
+  `${BASE}/api/me/wishlists/${importWishlistId}/import-template`,
+  { headers: { Cookie: owner.header() } },
+);
+const templateBuffer = Buffer.from(await templateResponse.arrayBuffer());
+const templateContentType = templateResponse.headers.get('content-type');
+const templateDisposition = templateResponse.headers.get('content-disposition');
+check('шаблон: 200', templateResponse.status === 200, `status=${templateResponse.status}`);
+check(
+  'шаблон: Content-Type xlsx',
+  templateContentType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  String(templateContentType),
+);
+check(
+  'шаблон: Content-Disposition attachment',
+  templateDisposition === 'attachment; filename="wishlist-import-template.xlsx"',
+  String(templateDisposition),
+);
+const templateWorkbook = new ExcelJS.Workbook();
+let templateReadable = true;
+try {
+  await templateWorkbook.xlsx.load(templateBuffer);
+} catch {
+  templateReadable = false;
+}
+check('шаблон: файл читается как xlsx', templateReadable);
+const templateSheet = templateReadable ? templateWorkbook.worksheets[0] : undefined;
+check('шаблон: один лист «Подарки»', templateSheet?.name === 'Подарки', String(templateSheet?.name));
+check(
+  'шаблон: шапка A–K',
+  JSON.stringify((templateSheet?.getRow(1).values ?? []).slice(1)) ===
+    JSON.stringify(IMPORT_TEMPLATE_HEADERS),
+  JSON.stringify(templateSheet?.getRow(1).values),
+);
+check(
+  'шаблон: гость → 401',
+  (await req(guest, 'GET', `/api/me/wishlists/${importWishlistId}/import-template`)).status === 401,
+);
+check(
+  'шаблон: чужой список → 404',
+  (await req(other, 'GET', `/api/me/wishlists/${importWishlistId}/import-template`)).status === 404,
+);
+
+// Битый файл → 400 IMPORT_INVALID, подарки не меняются.
+const brokenImport = await reqMultipart(
+  owner,
+  `/api/me/wishlists/${importWishlistId}/import`,
+  'broken.xlsx',
+  Buffer.from('это не книга Excel'),
+);
+check(
+  'импорт: битый файл → 400 IMPORT_INVALID',
+  brokenImport.status === 400 && brokenImport.json?.error?.code === 'IMPORT_INVALID',
+  `status=${brokenImport.status} ${JSON.stringify(brokenImport.json?.error)}`,
+);
+
+// Валидный импорт: заменяет подарки, переносит поля и создаёт категории.
+const importBuffer = await makeImportWorkbook([
+  [2, 'Импортированный подарок', 'Книги', 'Из файла', 5, '1 234,50', 'https://example.com/a', 'https://example.com/a'],
+  [1, 'Второй подарок', '', '', 1, '', 'https://example.com/b'],
+]);
+const importResponse = await reqMultipart(
+  owner,
+  `/api/me/wishlists/${importWishlistId}/import`,
+  'gifts.xlsx',
+  importBuffer,
+);
+check(
+  'импорт: 200 и счётчики',
+  importResponse.status === 200 &&
+    importResponse.json?.imported === 2 &&
+    importResponse.json?.categoriesCreated === 1,
+  `status=${importResponse.status} ${JSON.stringify(importResponse.json)}`,
+);
+const afterImport = await req(owner, 'GET', `/api/me/wishlists/${importWishlistId}`);
+const importedGifts = afterImport.json?.gifts ?? [];
+check(
+  'импорт: старые подарки заменены',
+  importedGifts.length === 2 && importedGifts.every((gift) => gift.title !== 'Старый подарок'),
+  `gifts=${JSON.stringify(importedGifts.map((gift) => gift.title))}`,
+);
+check(
+  'импорт: sortOrder по возрастанию #',
+  JSON.stringify(importedGifts.map((gift) => gift.title)) ===
+    JSON.stringify(['Второй подарок', 'Импортированный подарок']),
+  JSON.stringify(importedGifts.map((gift) => gift.title)),
+);
+const importedFirst = importedGifts[0];
+const importedSecond = importedGifts[1];
+check(
+  'импорт: приоритет 1 → сайт 5, 5 → сайт 1',
+  importedFirst?.priority === 5 && importedSecond?.priority === 1,
+  `priorities=${importedFirst?.priority},${importedSecond?.priority}`,
+);
+check(
+  'импорт: цена рубли → копейки',
+  importedSecond?.priceMinor === 123450,
+  String(importedSecond?.priceMinor),
+);
+check(
+  'импорт: ссылки сохранены, дубликаты убраны',
+  JSON.stringify(importedSecond?.links) === JSON.stringify(['https://example.com/a']),
+  JSON.stringify(importedSecond?.links),
+);
+check(
+  'импорт: категория создана без цвета',
+  importedSecond?.categories?.[0]?.name === 'Книги' &&
+    importedSecond?.categories?.[0]?.color === null,
+  JSON.stringify(importedSecond?.categories),
+);
+check(
+  'импорт: пустые необязательные поля',
+  importedFirst?.priceMinor === null &&
+    importedFirst?.description === null &&
+    JSON.stringify(importedFirst?.links) === JSON.stringify(['https://example.com/b']),
+  JSON.stringify(importedFirst),
+);
+check(
+  'импорт: гость → 401',
+  (await reqMultipart(guest, `/api/me/wishlists/${importWishlistId}/import`, 'gifts.xlsx', importBuffer))
+    .status === 401,
+);
+check(
+  'импорт: чужой список → 404',
+  (await reqMultipart(other, `/api/me/wishlists/${importWishlistId}/import`, 'gifts.xlsx', importBuffer))
+    .status === 404,
+);
+
+console.log('[13] Email бронирующего не утёк нигде');
 const leaks = allBodies.filter((entry) => entry.body.includes(guestEmail));
 check('ни в одном ответе API нет email бронирующего', leaks.length === 0, leaks.map((l) => l.path).join(', '));
 
