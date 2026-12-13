@@ -56,6 +56,28 @@ async function xlsxBuffer(rows: CellValue[][] = [], options: WorkbookOptions = {
   return Buffer.from(buffer as unknown as Uint8Array);
 }
 
+/** Лист с объявленной огромной ячейкой: проверка размеров должна сработать ДО обхода. */
+async function oversizedSheetBuffer(row: number, column: number): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet(TEMPLATE_SHEET_NAME);
+  sheet.addRow([...TEMPLATE_HEADERS]);
+  sheet.getCell(row, column).value = 'x';
+  const buffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(buffer as unknown as Uint8Array);
+}
+
+/** Подменяет uncompressedSize первой записи центрального каталога zip (zip-bomb). */
+function withInflatedUncompressedSize(buffer: Buffer, size: number): Buffer {
+  const copy = Buffer.from(buffer);
+  for (let index = 0; index <= copy.length - 4; index += 1) {
+    if (copy.readUInt32LE(index) === 0x02014b50) {
+      copy.writeUInt32LE(size, index + 24);
+      return copy;
+    }
+  }
+  throw new Error('central directory не найден');
+}
+
 function uploadImport(auth: AuthContext, wishlistId: string, buffer: Buffer, filename = 'gifts.xlsx') {
   return request(app)
     .post(`/api/me/wishlists/${wishlistId}/import`)
@@ -110,6 +132,7 @@ describe('шаблон импорта', () => {
     expect(response.headers['content-disposition']).toBe(
       `attachment; filename="${TEMPLATE_FILENAME}"`,
     );
+    expect(response.headers['cache-control']).toBe('no-store');
     expect(Buffer.isBuffer(response.body)).toBe(true);
 
     const workbook = new ExcelJS.Workbook();
@@ -162,6 +185,19 @@ describe('шаблон импорта', () => {
     const foreign = await downloadTemplate(other, wishlist.id);
     expect(foreign.status).toBe(404);
   });
+
+  it('лимит на скачивание шаблона: 11-й запрос за минуту → 429', async () => {
+    const { auth, wishlist } = await ownerWishlist();
+    for (let index = 0; index < 10; index += 1) {
+      expect((await downloadTemplate(auth, wishlist.id)).status).toBe(200);
+    }
+    const limited = await downloadTemplate(auth, wishlist.id);
+    expect(limited.status).toBe(429);
+    const payload = Buffer.isBuffer(limited.body)
+      ? (JSON.parse(limited.body.toString('utf8')) as { error?: { code?: string } })
+      : (limited.body as { error?: { code?: string } });
+    expect(payload.error?.code).toBe('TOO_MANY_REQUESTS');
+  });
 });
 
 describe('импорт: успешный сценарий', () => {
@@ -181,6 +217,10 @@ describe('импорт: успешный сценарий', () => {
     });
     expect(booking.status).toBe(201);
 
+    // Предупреждение клиенту: активная бронь исчезнет вместе с подарком.
+    const beforeImport = await ownerGifts(auth, wishlist.id);
+    expect(beforeImport.body.bookingsActive).toBe(1);
+
     const buffer = await xlsxBuffer([
       // #, Название, Категория, Описание, Приоритет, Цена, Ссылки 1–5
       [1, 'Плед', 'Дом', 'Мягкий и тёплый', 1, '2 999,50', 'https://a.example/1', 'https://a.example/2'],
@@ -194,6 +234,7 @@ describe('импорт: успешный сценарий', () => {
 
     const detail = await ownerGifts(auth, wishlist.id);
     expect(detail.status).toBe(200);
+    expect(detail.body.bookingsActive).toBe(0);
     const gifts = detail.body.gifts as Array<Record<string, unknown>>;
     expect(gifts).toHaveLength(3);
     expect(gifts.map((gift) => gift.title)).toEqual(['Плед', 'Книга', 'Только название']);
@@ -408,7 +449,7 @@ describe('импорт: ошибки файла', () => {
     expect(errors.some((item) => item.message.toLowerCase().includes('нет подарков'))).toBe(true);
   });
 
-  it('битый файл → 400', async () => {
+  it('битый файл (не zip) → 400 с понятным сообщением', async () => {
     const { auth, wishlist } = await ownerWishlist();
     const response = await uploadImport(
       auth,
@@ -418,6 +459,7 @@ describe('импорт: ошибки файла', () => {
     );
 
     expect(response.status).toBe(400);
+    expect(response.body.error.message).toBe('Файл не является книгой Excel (.xlsx).');
     importErrors(response);
   });
 
@@ -488,5 +530,51 @@ describe('импорт: ошибки файла', () => {
     expect(detail.body.gifts).toHaveLength(1);
     expect((detail.body.gifts as Array<{ id: string }>)[0]?.id).toBe(oldGift.id);
     expect((detail.body.categories as unknown[]).length).toBe(MAX_CATEGORIES_PER_WISHLIST);
+  });
+
+  it('огромный объявленный rowCount → 400 без обхода всех строк', async () => {
+    const { auth, wishlist } = await ownerWishlist();
+    const buffer = await oversizedSheetBuffer(100_000, 1);
+    const startedAt = Date.now();
+    const response = await uploadImport(auth, wishlist.id, buffer);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.message).toBe('Файл слишком большой для импорта.');
+    importErrors(response);
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+  });
+
+  it('огромный объявленный columnCount → 400 без обхода всех колонок', async () => {
+    const { auth, wishlist } = await ownerWishlist();
+    const buffer = await oversizedSheetBuffer(1, 1_000);
+    const response = await uploadImport(auth, wishlist.id, buffer);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.message).toBe('Файл слишком большой для импорта.');
+  });
+
+  it('zip-бомба по распакованному размеру → 400', async () => {
+    const { auth, wishlist } = await ownerWishlist();
+    const bomb = withInflatedUncompressedSize(await xlsxBuffer([[1, 'Подарок']]), 60 * 1024 * 1024);
+    const response = await uploadImport(auth, wishlist.id, bomb);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.message).toBe('Файл слишком большой.');
+    const errors = importErrors(response);
+    expect(errors[0]?.message).toContain('после распаковки');
+  });
+
+  it('не раздувает «эхо» шапки в тексте ошибки', async () => {
+    const { auth, wishlist } = await ownerWishlist();
+    const header: string[] = [...TEMPLATE_HEADERS];
+    header[1] = `${'A'.repeat(80)}\n\u0000`;
+    const response = await uploadImport(auth, wishlist.id, await xlsxBuffer([[1, 'Подарок']], { header }));
+
+    expect(response.status).toBe(400);
+    const errors = importErrors(response);
+    const headerError = errors.find((item) => item.row === 1 && item.column === 'B');
+    expect(headerError).toBeDefined();
+    expect(headerError?.message).toContain('…');
+    expect(headerError?.message).not.toContain('\n');
   });
 });

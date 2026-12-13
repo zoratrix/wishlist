@@ -70,6 +70,8 @@ function hasXlsxExtension(file: File): boolean {
 
 export interface WishlistImportPanelProps {
  listId: string;
+ /** Сколько активных броней исчезнет вместе с подарками (предупреждение). */
+ activeBookings?: number;
 }
 
 /**
@@ -77,7 +79,7 @@ export interface WishlistImportPanelProps {
  * подтверждение замены всех текущих подарков. Только после подтверждения
  * уходит multipart POST.
  */
-export function WishlistImportPanel({ listId }: WishlistImportPanelProps) {
+export function WishlistImportPanel({ listId, activeBookings = 0 }: WishlistImportPanelProps) {
  const queryClient = useQueryClient();
  const fileInputRef = useRef<HTMLInputElement>(null);
  const headingId = useId();
@@ -240,7 +242,11 @@ export function WishlistImportPanel({ listId }: WishlistImportPanelProps) {
  <ConfirmDialog
  open={isConfirming}
  title="Импортировать из Excel?"
- message="Все текущие подарки в этом списке будут удалены и заменены подарками из файла. Это действие нельзя отменить."
+ message={`Все текущие подарки в этом списке будут удалены и заменены подарками из файла.${
+ activeBookings > 0
+ ? ` Сейчас забронировано подарков: ${activeBookings} — их брони тоже будут удалены.`
+ : ''
+ } Это действие нельзя отменить.`}
  confirmLabel="Импортировать"
  pending={isPending}
  onCancel={() => {

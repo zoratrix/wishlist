@@ -139,7 +139,7 @@
 |---|---|---|
 | GET | `/api/me/wishlists` | мои вишлисты + счётчики |
 | POST | `/api/me/wishlists` | создать (title, description, eventDate, visibility) |
-| GET | `/api/me/wishlists/:id` | полный вид владельца (с учётом переключателей приватности) |
+| GET | `/api/me/wishlists/:id` | полный вид владельца (с учётом переключателей приватности): `{ wishlist, gifts, categories, bookingsActive }` |
 | PATCH | `/api/me/wishlists/:id` | изменить, включая `showBooked`, `showBookerNames`, `visibility` |
 | DELETE | `/api/me/wishlists/:id` | удалить (требуется подтверждение на клиенте) |
 | POST | `/api/me/wishlists/:id/reorder` | порядок вишлистов |
@@ -170,6 +170,16 @@
 (`site = 6 − excel`). `Цена` — в рублях, сохраняется в копейках. `Ссылка 1..5` —
 необязательные `http/https` URL (дубликаты внутри подарка убираются). Порядок
 подарков — по возрастанию `#`.
+
+Защита сервера: файл должен быть zip-книгой Excel; до разбора отклоняются листы
+больше 500 строк/27 колонок и файлы с распакованным размером больше 50 МБ
+(zip-бомбы). На импорт и скачивание шаблона действует отдельный лимит —
+10 операций в минуту на пользователя (`429 TOO_MANY_REQUESTS`); шаблон отдаётся
+с `Cache-Control: no-store`.
+
+`GET /api/me/wishlists/:id` отдаёт `bookingsActive` — число активных броней,
+которые исчезнут вместе с подарками. Клиент показывает это в диалоге
+подтверждения импорта.
 
 Ответ: `200 { imported, categoriesCreated }`. Ошибки: `400 IMPORT_INVALID`
 (в `details.errors` — `[{ row, column, message }]`, старые подарки не меняются),

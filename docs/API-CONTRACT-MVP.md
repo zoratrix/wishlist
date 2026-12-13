@@ -140,7 +140,7 @@ backend и frontend. Дополняет `docs/API.md` (общие правила
 |---|---|---|---|
 | GET | `/api/me/wishlists` | — | `200 { wishlists: WishlistSummaryDTO[] }` |
 | POST | `/api/me/wishlists` | `{title, description?, eventDate?, visibility?}` | `201 { wishlist }` |
-| GET | `/api/me/wishlists/:id` | — | `200 { wishlist, gifts: GiftDTO[], categories: CategoryDTO[] }` |
+| GET | `/api/me/wishlists/:id` | — | `200 { wishlist, gifts: GiftDTO[], categories: CategoryDTO[], bookingsActive: number }` |
 | PATCH | `/api/me/wishlists/:id` | `title?, description?, eventDate?, visibility?, showBooked?, showBookerNames?` | `200 { wishlist }` |
 | DELETE | `/api/me/wishlists/:id` | — | `204` |
 | POST | `/api/me/wishlists/reorder` | `{ order: [wishlistId, …] }` | `204` |
@@ -194,6 +194,13 @@ backend и frontend. Дополняет `docs/API.md` (общие правила
 - Сервер проверяет весь файл до изменений (лишние ячейки/листы, шапка, типы,
   лимит 500 подарков), затем одной транзакцией заменяет подарки. Недостающие
   категории создаются, существующие переиспользуются (лимит 20 категорий).
+- Защита: отклоняются листы больше 500 строк/27 колонок и zip-бомбы
+  (распакованный размер > 50 МБ); не-zip файл с именем `.xlsx` → понятная
+  ошибка. На импорт/шаблон — 10 операций в минуту на пользователя
+  (`429 TOO_MANY_REQUESTS`), шаблон с `Cache-Control: no-store`.
+- `GET /api/me/wishlists/:id` содержит `bookingsActive` — число активных
+  броней, которые будут удалены вместе с подарками (показывается в
+  подтверждении импорта).
 - Успех `200 { imported, categoriesCreated }`. Ошибки валидации — `400
   IMPORT_INVALID` с `details.errors: [{row?, column?, message}]`; старые подарки
   не меняются. Файл > лимита → `413 PAYLOAD_TOO_LARGE`.

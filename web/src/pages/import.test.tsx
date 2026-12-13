@@ -17,7 +17,7 @@ function mockSettingsPage(importHandler?: MockHandler) {
  return mockApi({
  'GET /api/auth/me': () => ({ body: { user: TEST_USER } }),
  'GET /api/me/wishlists/list-1': () => ({
- body: { wishlist: makeWishlist({ id: 'list-1' }), gifts: [], categories: [] },
+ body: { wishlist: makeWishlist({ id: 'list-1' }), gifts: [], categories: [], bookingsActive: 0 },
  }),
  ...(importHandler ? { [IMPORT_ROUTE]: importHandler } : {}),
  });
@@ -158,6 +158,29 @@ describe('импорт подарков из Excel', () => {
  fireEvent.click(button);
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(importPostCalls(api.calls)).toHaveLength(0);
+ });
+
+ it('в диалоге предупреждает, что активные брони тоже удалятся', async () => {
+ mockApi({
+ 'GET /api/auth/me': () => ({ body: { user: TEST_USER } }),
+ 'GET /api/me/wishlists/list-1': () => ({
+ body: {
+ wishlist: makeWishlist({ id: 'list-1' }),
+ gifts: [],
+ categories: [],
+ bookingsActive: 1,
+ },
+ }),
+ });
+
+ renderApp('/app/lists/list-1/settings');
+ await screen.findByRole('heading', { level: 2, name: 'Импорт из Excel' });
+
+ selectFile(makeXlsxFile());
+ const dialog = await openImportDialog();
+ expect(
+ within(dialog).getByText(/Сейчас забронировано подарков: 1 — их брони тоже будут удалены\./),
+ ).toBeTruthy();
  });
 
  it.each([

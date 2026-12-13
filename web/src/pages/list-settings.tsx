@@ -53,7 +53,13 @@ function VisibilityChoice({
 /** Варианты видимости: публичный, по ссылке, только подписчикам. */
 type VisibilityOption = Visibility;
 
-function SettingsForm({ wishlist }: { wishlist: WishlistSummaryDTO }) {
+function SettingsForm({
+ wishlist,
+ activeBookings,
+}: {
+ wishlist: WishlistSummaryDTO;
+ activeBookings: number;
+}) {
  const navigate = useNavigate();
  const queryClient = useQueryClient();
 
@@ -263,7 +269,7 @@ function SettingsForm({ wishlist }: { wishlist: WishlistSummaryDTO }) {
  </Button>
  </form>
 
- <WishlistImportPanel listId={wishlist.id} />
+ <WishlistImportPanel listId={wishlist.id} activeBookings={activeBookings} />
 
  <section className="mt-8 rounded-2xl border border-line bg-powder-soft p-4">
  <h2 className="text-base font-semibold tracking-tight text-ink">Удаление списка</h2>
@@ -331,7 +337,11 @@ export default function ListSettingsPage() {
 
  return (
  <div className="mx-auto w-full max-w-5xl px-4 pt-4 md:px-6">
- <SettingsForm key={query.data.wishlist.id} wishlist={query.data.wishlist} />
+ <SettingsForm
+  key={query.data.wishlist.id}
+  wishlist={query.data.wishlist}
+  activeBookings={query.data.bookingsActive}
+ />
  </div>
  );
 }

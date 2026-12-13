@@ -44,6 +44,16 @@ const MAX_TITLE_LENGTH = 200;
 const MAX_DESCRIPTION_LENGTH = 2000;
 const MAX_CATEGORY_NAME_LENGTH = 40;
 const MAX_URL_LENGTH = 2000;
+/**
+ * Ровно столько строк/колонок готовы обойти: 500 подарков + шапка,
+ * и A–K + небольшой запас, чтобы по-прежнему ловить «лишние ячейки».
+ * Проверяется ДО обхода, чтобы файл с объявленными миллионом строк
+ * или 16 384 колонками не подвесил сервер.
+ */
+const MAX_IMPORT_ROW_SCAN = MAX_IMPORT_GIFTS + 1;
+const MAX_IMPORT_COLUMN_SCAN = TEMPLATE_HEADERS.length + 16;
+/** Суммарный распакованный размер xlsx (zip-бомба не должна съесть память). */
+const MAX_IMPORT_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
 
 const PRIORITY_HINT = '1 — самый неважный, 5 — самый важный, пусто — 3';
 const INVALID_FILE_MESSAGE = 'Файл не прошёл проверку. Исправьте ошибки и загрузите его снова.';
@@ -74,6 +84,12 @@ interface ParsedImportGift {
 
 function importError(errors: ImportRowError[], message = INVALID_FILE_MESSAGE): AppError {
   return new AppError(400, 'IMPORT_INVALID', message, { errors });
+}
+
+/** Безопасный короткий текст ячейки для сообщения об ошибке. */
+function printable(value: string, max = 50): string {
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, ' ').trim();
+  return cleaned.length > max ? `${cleaned.slice(0, max)}…` : cleaned;
 }
 
 /** Число колонки → буква Excel (1 → A, 27 → AA). */
@@ -209,6 +225,68 @@ export async function buildImportTemplate(): Promise<Buffer> {
 /* Импорт                                                              */
 /* ------------------------------------------------------------------ */
 
+/** Настоящий .xlsx — это zip: первые байты «PK\x03\x04». */
+function looksLikeXlsxZip(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 4 &&
+    buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+  );
+}
+
+/**
+ * Суммарный распакованный размер файлов в zip по центральному каталогу.
+ * Ничего не распаковываем — читаем только 4-байтовые поля size.
+ * null — файл не похож на корректный zip.
+ */
+function readZipUncompressedSize(buffer: Buffer): number | null {
+  const EOCD_SIGNATURE = 0x06054b50;
+  const CENTRAL_SIGNATURE = 0x02014b50;
+  const MIN_EOCD_SIZE = 22;
+  if (buffer.length < MIN_EOCD_SIZE) return null;
+
+  // Ищем End of Central Directory с конца (комментарий ≤ 65535 байт).
+  let eocd = -1;
+  const from = Math.max(0, buffer.length - MIN_EOCD_SIZE - 0xffff);
+  for (let index = buffer.length - MIN_EOCD_SIZE; index >= from; index -= 1) {
+    if (buffer.readUInt32LE(index) === EOCD_SIGNATURE) {
+      eocd = index;
+      break;
+    }
+  }
+  if (eocd === -1) return null;
+
+  const entries = buffer.readUInt16LE(eocd + 10);
+  let offset = buffer.readUInt32LE(eocd + 16);
+  let total = 0;
+
+  for (let index = 0; index < entries; index += 1) {
+    if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== CENTRAL_SIGNATURE) {
+      return null;
+    }
+    total += buffer.readUInt32LE(offset + 24);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return total;
+}
+
+function assertSheetSize(sheet: Worksheet): void {
+  if (sheet.rowCount > MAX_IMPORT_ROW_SCAN || sheet.columnCount > MAX_IMPORT_COLUMN_SCAN) {
+    throw importError(
+      [
+        {
+          message:
+            `В файле ${sheet.rowCount} строк и ${sheet.columnCount} колонок, а допустимо ` +
+            `не больше ${MAX_IMPORT_GIFTS} строк с подарками и ${TEMPLATE_HEADERS.length} колонок (A–K).`,
+        },
+      ],
+      'Файл слишком большой для импорта.',
+    );
+  }
+}
+
 function validateSheetCount(workbook: ExcelJS.Workbook): Worksheet {
   if (workbook.worksheets.length !== 1) {
     throw importError(
@@ -236,7 +314,7 @@ function validateHeader(sheet: Worksheet): ImportRowError[] {
       errors.push({
         row: 1,
         column,
-        message: `Неверная шапка: в колонке ${column} ожидается «${expected}», а найдено «${actual === '' ? 'пусто' : actual}».`,
+        message: `Неверная шапка: в колонке ${column} ожидается «${expected}», а найдено «${actual === '' ? 'пусто' : printable(actual)}».`,
       });
     }
   });
@@ -246,8 +324,11 @@ function validateHeader(sheet: Worksheet): ImportRowError[] {
 /** Непустые ячейки правее K — данные не должны выходить за таблицу. */
 function collectExtraCells(sheet: Worksheet): ImportRowError[] {
   const errors: ImportRowError[] = [];
-  const lastRow = Math.max(sheet.rowCount, 1);
-  const lastColumn = Math.max(sheet.columnCount, TEMPLATE_HEADERS.length);
+  const lastRow = Math.min(Math.max(sheet.rowCount, 1), MAX_IMPORT_ROW_SCAN);
+  const lastColumn = Math.min(
+    Math.max(sheet.columnCount, TEMPLATE_HEADERS.length),
+    MAX_IMPORT_COLUMN_SCAN,
+  );
   for (let rowNumber = 1; rowNumber <= lastRow; rowNumber += 1) {
     for (let columnNumber = TEMPLATE_HEADERS.length + 1; columnNumber <= lastColumn; columnNumber += 1) {
       if (isBlankValue(sheet.getCell(rowNumber, columnNumber).value)) continue;
@@ -355,7 +436,7 @@ function parseLinks(sheet: Worksheet, rowNumber: number, errors: ImportRowError[
 function parseDataRows(sheet: Worksheet, errors: ImportRowError[]): ParsedImportGift[] {
   const gifts: ParsedImportGift[] = [];
   const numberToRow = new Map<number, number>();
-  const lastRow = sheet.rowCount;
+  const lastRow = Math.min(sheet.rowCount, MAX_IMPORT_ROW_SCAN);
 
   for (let rowNumber = 2; rowNumber <= lastRow; rowNumber += 1) {
     if (!isDataRow(sheet, rowNumber)) continue;
@@ -544,6 +625,28 @@ export async function importWishlistGifts(
     );
   }
 
+  // .xlsx — это zip. Сначала проверяем сигнатуру (понятная ошибка для «не-xlsx»),
+  // затем суммарный распакованный размер по центральному каталогу (zip-bomb).
+  if (!looksLikeXlsxZip(file.buffer)) {
+    throw importError(
+      [{ message: 'Файл не является книгой Excel (.xlsx).' }],
+      'Файл не является книгой Excel (.xlsx).',
+    );
+  }
+  const unpacked = readZipUncompressedSize(file.buffer);
+  if (unpacked === null) {
+    throw importError(
+      [{ message: 'Файл не является корректной книгой Excel (.xlsx).' }],
+      'Не удалось прочитать файл.',
+    );
+  }
+  if (unpacked > MAX_IMPORT_UNCOMPRESSED_BYTES) {
+    throw importError(
+      [{ message: 'Файл слишком большой после распаковки — сохраните только нужные листы.' }],
+      'Файл слишком большой.',
+    );
+  }
+
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(file.buffer as unknown as ArrayBuffer);
@@ -555,6 +658,9 @@ export async function importWishlistGifts(
   }
 
   const sheet = validateSheetCount(workbook);
+  // Проверка размеров ДО обхода ячеек: большой объявленный лист не должен
+  // приводить к миллиардам итераций в collectExtraCells/parseDataRows.
+  assertSheetSize(sheet);
 
   const headerErrors = validateHeader(sheet);
   if (headerErrors.length > 0) {

@@ -94,6 +94,22 @@ export function countGifts(wishlistId: string): number {
 }
 
 /**
+ * Активные брони подарков списка. Нужно для честного предупреждения при
+ * импорте: удаление подарков каскадом снимает и брони гостей.
+ */
+export function countActiveBookings(wishlistId: string): number {
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS count
+         FROM bookings b
+         JOIN gifts g ON g.id = b.gift_id
+        WHERE g.wishlist_id = ? AND b.cancelled_at IS NULL`,
+    )
+    .get(wishlistId) as { count: number };
+  return row.count;
+}
+
+/**
  * Отметить изменение содержимого списка (подарки, категории, настройки, обложка).
  * activity_at — источник события «вишлист обновлён» в ленте; API не отдаёт его
  * напрямую. Бронирования сюда не относятся: их не считаем изменением списка.

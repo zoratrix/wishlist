@@ -183,6 +183,8 @@ export interface WishlistDetailResponse {
   wishlist: WishlistSummaryDTO;
   gifts: GiftDTO[];
   categories: CategoryDTO[];
+  /** Активные брони подарков списка — для предупреждения при импорте. */
+  bookingsActive: number;
 }
 
 export interface PublicWishlistOwner {

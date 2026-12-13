@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { AppError } from '../../errors.ts';
 import { toWishlistSummaryDTO } from '../../lib/dto.ts';
 import { parseBody, pathParam } from '../../lib/http.ts';
+import { enforceRateLimit } from '../../lib/rate-limit.ts';
 import type { WishlistRow } from '../../lib/rows.ts';
 import { requireViewer } from '../../lib/session.ts';
 import {
@@ -21,6 +22,7 @@ import {
 } from './wishlist-import.service.ts';
 import {
   clearWishlistCover,
+  countActiveBookings,
   countGifts,
   createWishlist,
   deleteWishlist,
@@ -86,6 +88,8 @@ wishlistsRouter.get('/me/wishlists/:id', (req: Request, res: Response) => {
     wishlist: toWishlistSummaryDTO(wishlist, gifts.length),
     gifts,
     categories: listWishlistCategories(wishlist.id),
+    // Сколько броней исчезнет при импорте (каскад вместе с подарками).
+    bookingsActive: countActiveBookings(wishlist.id),
   });
 });
 
@@ -93,9 +97,11 @@ wishlistsRouter.get('/me/wishlists/:id', (req: Request, res: Response) => {
 wishlistsRouter.get('/me/wishlists/:id/import-template', async (req: Request, res: Response) => {
   const viewer = requireViewer(res);
   getOwnerWishlist(pathParam(req, 'id'), viewer.user.id);
+  enforceRateLimit(`import-template:${viewer.user.id}`, 10, 60_000);
   const template = await buildImportTemplate();
   res.setHeader('Content-Type', TEMPLATE_CONTENT_TYPE);
   res.setHeader('Content-Disposition', `attachment; filename="${TEMPLATE_FILENAME}"`);
+  res.setHeader('Cache-Control', 'no-store');
   res.status(200).send(template);
 });
 
@@ -106,6 +112,9 @@ wishlistsRouter.post(
   uploadSpreadsheet,
   async (req: Request, res: Response) => {
     const wishlist = res.locals.wishlist as WishlistRow;
+    const viewer = requireViewer(res);
+    // Отдельный лимит на импорт: разбор Excel + транзакция дороже обычных API.
+    enforceRateLimit(`import:${viewer.user.id}`, 10, 60_000);
     const file = req.file;
     if (file === undefined) {
       throw new AppError(400, 'IMPORT_INVALID', 'Прикрепите файл Excel (.xlsx) в поле «file».', {
